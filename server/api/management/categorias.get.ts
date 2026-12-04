@@ -1,10 +1,12 @@
 import { asc, and, count, eq, ilike } from 'drizzle-orm'
+import { setResponseHeader } from 'h3'
 import { categories, products } from '../../../src/db/schema'
 import { useDrizzle } from '../../utils/drizzle'
 import { paginationMeta, parseManagementQuery } from '../../utils/management'
 import { notDeleted } from '../../utils/soft-delete'
 
-export default defineCachedEventHandler(async (event) => {
+export default defineEventHandler(async (event) => {
+  setResponseHeader(event, 'Cache-Control', 'no-store')
   const query = parseManagementQuery(event)
   const pattern = `%${query.search.replace(/[\\%_]/g, '\\$&')}%`
   const where = and(
@@ -33,8 +35,4 @@ export default defineCachedEventHandler(async (event) => {
     data: rows.map(row => ({ id: String(row.id), nombre: row.nombre, productos: row.productos, estado: 'Activa' })),
     meta: paginationMeta(query.page, query.limit, totals[0]?.total ?? 0)
   }
-}, {
-  name: 'management-categories',
-  maxAge: 300,
-  swr: true
 })

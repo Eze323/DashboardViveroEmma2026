@@ -14,7 +14,7 @@ import {
   zones
 } from '../../../../src/db/schema'
 import { useDrizzle } from '../../../utils/drizzle'
-import { requireRole } from '../../../utils/auth'
+import { requireSectionAccess } from '../../../utils/auth'
 import { logAuditEvent } from '../../../utils/audit'
 import { managementSections, parsePositiveId } from '../../../utils/management'
 import { invalidateManagementCategoriesCache } from '../../../utils/management-cache'
@@ -30,7 +30,7 @@ export default defineEventHandler(async (event) => {
   if (!managementSections.includes(section as typeof managementSections[number])) {
     throw createError({ statusCode: 404, statusMessage: 'La sección solicitada no existe.' })
   }
-  if (section === 'accesos' || section === 'productos') requireRole(event, 'admin')
+  requireSectionAccess(event, section, 'delete')
   const routeId = getRouterParam(event, 'id')
   const id = section === 'zonas' ? 0 : parsePositiveId(routeId)
   const db = useDrizzle()
@@ -175,7 +175,7 @@ export default defineEventHandler(async (event) => {
       // Transacción ACID: Revertir stock del producto de forma atómica y marcar la compra como eliminada
       const change = await db.transaction(async (tx) => {
         const [purchase] = await tx.select().from(purchases)
-          .where(and(eq(purchases.id, id), notDeleted(purchases))).limit(1)
+          .where(and(eq(purchases.id, id), notDeleted(purchases))).for('update')
         if (!purchase) throw createError({ statusCode: 404, statusMessage: 'No se encontró una compra activa para eliminar.' })
 
         const { before: stockBefore, after: stockAfter } = await applyStockDelta(
@@ -217,7 +217,7 @@ export default defineEventHandler(async (event) => {
       // Transacción ACID: Revertir stock de los productos vendidos y soft delete de la venta
       const change = await db.transaction(async (tx) => {
         const [sale] = await tx.select().from(sales)
-          .where(and(eq(sales.id, id), notDeleted(sales))).limit(1)
+          .where(and(eq(sales.id, id), notDeleted(sales))).for('update')
         if (!sale) throw createError({ statusCode: 404, statusMessage: 'No se encontró una venta activa.' })
 
         if (sale.cae || sale.billingStatus === 'billed') {

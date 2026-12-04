@@ -9,10 +9,16 @@ interface CustomerOption {
 
 const props = defineProps<{
   customers: CustomerOption[]
+  canIssueInvoice: boolean
   allowNewCustomer?: boolean
   isEditing?: boolean
 }>()
 
+const emit = defineEmits<{
+  'pause-navigate': [path: string]
+}>()
+
+const { isManagerOrAdmin } = useAuthSession()
 const draft = defineModel<SaleDraft>({ required: true })
 const store = useSalesDraftStore()
 const toast = useToast()
@@ -21,7 +27,8 @@ const search = ref('')
 const searchErrorMessage = ref('')
 const productRequest = ref(0)
 const customerModalOpen = ref(false)
-const customerForm = reactive<SaleDraftCustomer>({ nombre: '', email: '', telefono: '' })
+const customerForm = reactive<SaleDraftCustomer>({ nombre: '', email: '', telefono: '', taxId: '', ivaCondition: '', fiscalAddress: '' })
+const ivaConditionOptions = ['Consumidor Final', 'Responsable Inscripto', 'Monotributista', 'IVA Exento', 'IVA No Alcanzado', 'Monotributo Social']
 const customerOptions = computed(() => [
   ...props.customers,
   ...(draft.value.newCustomer
@@ -29,15 +36,28 @@ const customerOptions = computed(() => [
     : [])
 ])
 
+watch(() => props.canIssueInvoice, (canIssueInvoice) => {
+  if (!canIssueInvoice) draft.value.requestInvoice = false
+}, { immediate: true })
+
 function selectCustomer(value: unknown) {
   draft.value.customerId = String(value)
   if (draft.value.customerId !== 'new-customer') draft.value.newCustomer = undefined
+}
+
+function selectSaleStatus(value: unknown) {
+  if (value !== 'Completada' && value !== 'Pendiente') return
+  draft.value.status = value
+  if (value === 'Pendiente') draft.value.requestInvoice = false
 }
 
 function openCustomerForm() {
   customerForm.nombre = ''
   customerForm.email = ''
   customerForm.telefono = ''
+  customerForm.taxId = ''
+  customerForm.ivaCondition = ''
+  customerForm.fiscalAddress = ''
   customerModalOpen.value = true
 }
 
@@ -47,7 +67,10 @@ function selectNewCustomer() {
   draft.value.newCustomer = {
     nombre,
     email: customerForm.email.trim(),
-    telefono: customerForm.telefono.trim()
+    telefono: customerForm.telefono.trim(),
+    taxId: customerForm.taxId?.trim(),
+    ivaCondition: customerForm.ivaCondition?.trim(),
+    fiscalAddress: customerForm.fiscalAddress?.trim()
   }
   draft.value.customerId = 'new-customer'
   customerModalOpen.value = false
@@ -144,7 +167,12 @@ function addQuantity(line: SaleDraftLine) {
         />
       </UFormField>
       <UFormField label="Estado">
-        <USelect v-model="draft.status" :items="['Completada', 'Pendiente']" class="w-full" />
+        <USelect
+          :model-value="draft.status"
+          :items="['Completada', 'Pendiente']"
+          class="w-full"
+          @update:model-value="selectSaleStatus"
+        />
       </UFormField>
     </section>
 
@@ -178,6 +206,28 @@ function addQuantity(line: SaleDraftLine) {
               class="w-full"
             />
           </UFormField>
+          <UFormField label="CUIT / DNI">
+            <UInput
+              v-model="customerForm.taxId"
+              maxlength="20"
+              class="w-full"
+            />
+          </UFormField>
+          <UFormField label="Condición frente al IVA">
+            <USelect
+              v-model="customerForm.ivaCondition"
+              :items="ivaConditionOptions"
+              placeholder="Selecciona una condición"
+              class="w-full"
+            />
+          </UFormField>
+          <UFormField label="Domicilio fiscal">
+            <UInput
+              v-model="customerForm.fiscalAddress"
+              maxlength="500"
+              class="w-full"
+            />
+          </UFormField>
           <p class="text-sm text-muted">
             Se guardará junto con la venta. Si ya existe un cliente con ese nombre, no se duplicará.
           </p>
@@ -200,12 +250,26 @@ function addQuantity(line: SaleDraftLine) {
       </template>
     </UModal>
 
+    <div v-if="!props.isEditing && props.canIssueInvoice" class="space-y-2">
+      <UCheckbox
+        v-model="draft.requestInvoice"
+        label="Emitir factura AFIP al confirmar"
+        :disabled="draft.status !== 'Completada'"
+      />
+      <p v-if="draft.status === 'Pendiente'" class="text-xs text-muted">
+        Completa la venta para habilitar la emisión de la factura.
+      </p>
+    </div>
     <UAlert
-      color="neutral"
+      :color="draft.requestInvoice ? 'success' : 'neutral'"
       variant="subtle"
       icon="i-lucide-receipt-text"
-      title="Comprobante interno"
-      description="La venta crea un ticket interno no fiscal. Para emitir una factura fiscal, usa el sistema autorizado."
+      :title="draft.requestInvoice ? 'Factura electrónica' : 'Solo venta · comprobante interno'"
+      :description="draft.requestInvoice
+        ? 'La venta se guardará y luego se solicitará el CAE a AFIP. Si no responde, podrás emitirla desde el historial.'
+        : props.canIssueInvoice
+          ? 'No se solicitará factura a AFIP. Puedes emitirla después desde el historial de ventas.'
+          : 'La factura electrónica solo puede solicitarla un administrador o encargado.'"
     />
 
     <section class="space-y-3">
@@ -235,8 +299,47 @@ function addQuantity(line: SaleDraftLine) {
       <div v-else-if="store.searchLoading" class="py-3 text-center text-sm text-muted">
         Buscando productos...
       </div>
-      <div v-else-if="search.length >= 2 && !store.searchResults.length" class="rounded-xl border border-dashed border-default p-4 text-center text-sm text-muted">
-        No se encontraron productos activos con stock para esa búsqueda.
+      <div v-else-if="search.length >= 2 && !store.searchResults.length" class="space-y-3 rounded-xl border border-dashed border-default p-4 text-center text-sm text-muted">
+        <p>No se encontraron productos activos con stock para esa búsqueda.</p>
+        <div v-if="isManagerOrAdmin" class="flex flex-wrap justify-center gap-2">
+          <UButton
+            label="Pausar venta y crear/editar producto"
+            icon="i-lucide-flower-2"
+            color="primary"
+            variant="subtle"
+            size="sm"
+            @click="emit('pause-navigate', '/admin/productos')"
+          />
+          <UButton
+            label="Pausar e ir a reposición"
+            icon="i-lucide-package-plus"
+            color="neutral"
+            variant="subtle"
+            size="sm"
+            @click="emit('pause-navigate', '/dashboard/inventory/replenish')"
+          />
+        </div>
+      </div>
+      <div v-if="isManagerOrAdmin && store.searchResults.length" class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-elevated/50 px-3 py-2 text-xs text-muted">
+        <span>¿Falta una planta o necesitas ajustar stock/precio?</span>
+        <div class="flex gap-2">
+          <UButton
+            label="Ir a Productos"
+            size="xs"
+            color="neutral"
+            variant="ghost"
+            icon="i-lucide-external-link"
+            @click="emit('pause-navigate', '/admin/productos')"
+          />
+          <UButton
+            label="Reponer stock"
+            size="xs"
+            color="neutral"
+            variant="ghost"
+            icon="i-lucide-package-plus"
+            @click="emit('pause-navigate', '/dashboard/inventory/replenish')"
+          />
+        </div>
       </div>
       <div v-else-if="store.searchResults.length" class="max-h-64 space-y-2 overflow-y-auto">
         <button

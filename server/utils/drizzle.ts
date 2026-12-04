@@ -23,10 +23,11 @@ export function useDrizzle() {
     })
   }
 
+  const isServerless = Boolean(environment.NETLIFY || environment.AWS_LAMBDA_FUNCTION_NAME)
   client = postgres(databaseUrl, {
     prepare: false,
     connect_timeout: 10,
-    max: 5,
+    max: isServerless ? 2 : 5,
     idle_timeout: 20
   })
   database = drizzle(client, { schema })

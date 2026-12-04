@@ -1,29 +1,56 @@
-import { getCookie, setCookie, setResponseHeader } from 'h3'
+import { getCookie, getHeader, getRequestIP, getRequestURL, setCookie, setResponseHeader } from 'h3'
 import type { H3Event } from 'h3'
 import { and, eq, sql } from 'drizzle-orm'
 import { compare } from 'bcryptjs'
 import { authLoginAttempts, users } from '../../src/db/schema'
 import { useDrizzle } from './drizzle'
 import { getServerEnvironment } from './server-environment'
+import type { ManagementSection } from './management'
 import { notDeleted } from './soft-delete'
 
 const AUTH_COOKIE = 'vivero_session'
 const SESSION_DURATION_SECONDS = 60 * 60 * 8
 const LOGIN_WINDOW_MS = 15 * 60 * 1000
 const LOGIN_LOCK_MS = 15 * 60 * 1000
-const LOGIN_MAX_FAILURES = 5
+const LOGIN_MAX_FAILURES_EMAIL = 5
+const LOGIN_MAX_FAILURES_IP = 20
+
+export type UserRole = 'admin' | 'encargado' | 'vendedor' | 'operario' | 'user'
+type SectionAction = 'read' | 'write' | 'delete' | 'restore'
+
+const panelRoles: readonly UserRole[] = ['admin', 'encargado', 'vendedor']
+const managerRoles: readonly UserRole[] = ['admin', 'encargado']
+const adminRoles: readonly UserRole[] = ['admin']
+
+const sectionPermissions: Record<ManagementSection, Record<SectionAction, readonly UserRole[]>> = {
+  'productos': { read: panelRoles, write: managerRoles, delete: adminRoles, restore: adminRoles },
+  'clientes': { read: panelRoles, write: panelRoles, delete: managerRoles, restore: managerRoles },
+  'ventas': { read: panelRoles, write: panelRoles, delete: panelRoles, restore: managerRoles },
+  'facturas': { read: panelRoles, write: [], delete: [], restore: [] },
+  'categorias': { read: panelRoles, write: managerRoles, delete: managerRoles, restore: managerRoles },
+  'proveedores': { read: panelRoles, write: managerRoles, delete: managerRoles, restore: managerRoles },
+  'vendedores': { read: panelRoles, write: [], delete: [], restore: [] },
+  'compras': { read: panelRoles, write: managerRoles, delete: managerRoles, restore: managerRoles },
+  'precios-proveedor': { read: panelRoles, write: managerRoles, delete: managerRoles, restore: managerRoles },
+  'precios-maceta': { read: panelRoles, write: managerRoles, delete: managerRoles, restore: managerRoles },
+  'ubicaciones': { read: panelRoles, write: managerRoles, delete: managerRoles, restore: managerRoles },
+  'zonas': { read: panelRoles, write: managerRoles, delete: managerRoles, restore: managerRoles },
+  'accesos': { read: adminRoles, write: adminRoles, delete: adminRoles, restore: adminRoles }
+}
 
 export interface AuthUser {
   id: number
   name: string
   email: string
-  role: 'admin' | 'encargado' | 'vendedor' | 'operario' | 'user' | null
+  role: UserRole | null
+  tokenVersion: number
 }
 
 interface SessionPayload {
   userId: number
   email: string
   role: AuthUser['role']
+  tokenVersion: number
   expiresAt: number
 }
 
@@ -31,7 +58,7 @@ export function canAccessPanel(role: AuthUser['role']): boolean {
   return role === 'admin' || role === 'encargado' || role === 'vendedor'
 }
 
-export function requireRole(event: H3Event, ...allowedRoles: NonNullable<AuthUser['role']>[]): AuthUser {
+export function requireRole(event: H3Event, ...allowedRoles: UserRole[]): AuthUser {
   const user = event.context.user
   if (!user) {
     throw createError({
@@ -46,6 +73,74 @@ export function requireRole(event: H3Event, ...allowedRoles: NonNullable<AuthUse
     })
   }
   return user
+}
+
+export function requireSectionAccess(
+  event: H3Event,
+  section: string,
+  action: SectionAction
+): AuthUser {
+  if (!Object.prototype.hasOwnProperty.call(sectionPermissions, section)) {
+    throw createError({ statusCode: 404, statusMessage: 'La sección solicitada no existe.' })
+  }
+  const permissions = sectionPermissions[section as ManagementSection][action]
+  return requireRole(event, ...permissions)
+}
+
+export function assertSameOriginMutation(event: H3Event): void {
+  const method = event.method.toUpperCase()
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return
+
+  const requestUrl = getRequestURL(event)
+  const forwardedHost = getServerEnvironment().NETLIFY === 'true'
+    ? getHeader(event, 'x-forwarded-host')?.split(',')[0]?.trim()
+    : undefined
+  const expectedHost = (forwardedHost || getHeader(event, 'host') || requestUrl.host).toLowerCase()
+  const originHeader = getHeader(event, 'origin')
+  const refererHeader = getHeader(event, 'referer')
+
+  const sourceOrigin = originHeader || (refererHeader
+    ? (() => {
+        try {
+          return new URL(refererHeader).origin
+        } catch {
+          return ''
+        }
+      })()
+    : '')
+
+  if (!sourceOrigin) {
+    throw createError({
+      statusCode: 403,
+      statusMessage: 'La solicitud no incluye un origen verificable.'
+    })
+  }
+
+  let parsedHost: string
+  try {
+    parsedHost = new URL(sourceOrigin).host.toLowerCase()
+  } catch {
+    throw createError({
+      statusCode: 403,
+      statusMessage: 'Origen de solicitud inválido.'
+    })
+  }
+
+  if (parsedHost !== expectedHost) {
+    throw createError({
+      statusCode: 403,
+      statusMessage: 'Solicitud rechazada por validación de origen.'
+    })
+  }
+}
+
+export function isSessionSecretConfigured(event?: H3Event): boolean {
+  const config = event ? useRuntimeConfig(event) : useRuntimeConfig()
+  const environment = getServerEnvironment()
+  const secret = config.jwtSecret
+    || environment.NUXT_JWT_SECRET
+    || environment.JWT_SECRET
+  return typeof secret === 'string' && secret.length >= 32
 }
 
 function getSessionSecret(event: H3Event): string {
@@ -91,63 +186,90 @@ async function getHmacKey(secret: string): Promise<CryptoKey> {
   )
 }
 
-async function getLoginAttemptKey(email: string): Promise<string> {
-  const normalizedEmail = email.trim().toLowerCase()
+async function hashAttemptKey(prefix: string, value: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest(
     'SHA-256',
-    new TextEncoder().encode(`vivero-login:${normalizedEmail}`)
+    new TextEncoder().encode(`${prefix}:${value}`)
   ))
   return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export async function assertLoginAllowed(event: H3Event, email: string): Promise<void> {
-  const key = await getLoginAttemptKey(email)
-  const db = useDrizzle()
-  await db.delete(authLoginAttempts)
-    .where(sql`${authLoginAttempts.updatedAt} <= now() - interval '24 hours'`)
-  const [attempt] = await db.select({ lockedUntil: authLoginAttempts.lockedUntil })
-    .from(authLoginAttempts)
-    .where(eq(authLoginAttempts.key, key))
-    .limit(1)
+function getClientIp(event: H3Event): string | null {
+  return getRequestIP(event, { xForwardedFor: true }) ?? null
+}
 
-  if (attempt?.lockedUntil && attempt.lockedUntil.getTime() > Date.now()) {
-    const retryAfter = Math.ceil((attempt.lockedUntil.getTime() - Date.now()) / 1000)
-    setResponseHeader(event, 'Retry-After', retryAfter)
-    throw createError({
-      statusCode: 429,
-      statusMessage: 'Demasiados intentos. Espera unos minutos antes de volver a intentar.'
+async function getAttemptKeys(event: H3Event, email: string): Promise<Array<{ key: string, maxFailures: number }>> {
+  const normalizedEmail = email.trim().toLowerCase()
+  const keys: Array<{ key: string, maxFailures: number }> = [{
+    key: await hashAttemptKey('vivero-login', normalizedEmail),
+    maxFailures: LOGIN_MAX_FAILURES_EMAIL
+  }]
+  const ip = getClientIp(event)
+  if (ip) {
+    keys.push({
+      key: await hashAttemptKey('vivero-login-ip', ip),
+      maxFailures: LOGIN_MAX_FAILURES_IP
     })
+  }
+  return keys
+}
+
+export async function assertLoginAllowed(event: H3Event, email: string): Promise<void> {
+  const keys = await getAttemptKeys(event, email)
+  const db = useDrizzle()
+  if (Math.random() < 0.05) {
+    await db.delete(authLoginAttempts)
+      .where(sql`${authLoginAttempts.updatedAt} <= now() - interval '24 hours'`)
+  }
+
+  for (const { key } of keys) {
+    const [attempt] = await db.select({ lockedUntil: authLoginAttempts.lockedUntil })
+      .from(authLoginAttempts)
+      .where(eq(authLoginAttempts.key, key))
+      .limit(1)
+
+    if (attempt?.lockedUntil && attempt.lockedUntil.getTime() > Date.now()) {
+      const retryAfter = Math.ceil((attempt.lockedUntil.getTime() - Date.now()) / 1000)
+      setResponseHeader(event, 'Retry-After', retryAfter)
+      throw createError({
+        statusCode: 429,
+        statusMessage: 'Demasiados intentos. Espera unos minutos antes de volver a intentar.'
+      })
+    }
   }
 }
 
-export async function recordLoginFailure(email: string): Promise<void> {
-  const key = await getLoginAttemptKey(email)
+export async function recordLoginFailure(event: H3Event, email: string): Promise<void> {
+  const keys = await getAttemptKeys(event, email)
   const db = useDrizzle()
   const now = new Date()
   const windowExpired = new Date(now.getTime() - LOGIN_WINDOW_MS)
   const lockedUntil = new Date(now.getTime() + LOGIN_LOCK_MS)
-  await db.insert(authLoginAttempts).values({
-    key,
-    failureCount: 1,
-    windowStartedAt: now,
-    updatedAt: now
-  }).onConflictDoUpdate({
-    target: authLoginAttempts.key,
-    set: {
-      failureCount: sql`CASE WHEN ${authLoginAttempts.windowStartedAt} <= ${windowExpired} THEN 1 ELSE ${authLoginAttempts.failureCount} + 1 END`,
-      windowStartedAt: sql`CASE WHEN ${authLoginAttempts.windowStartedAt} <= ${windowExpired} THEN ${now} ELSE ${authLoginAttempts.windowStartedAt} END`,
-      lockedUntil: sql`CASE
-        WHEN ${authLoginAttempts.windowStartedAt} <= ${windowExpired} THEN NULL
-        WHEN ${authLoginAttempts.failureCount} + 1 >= ${LOGIN_MAX_FAILURES} THEN ${lockedUntil}
-        ELSE ${authLoginAttempts.lockedUntil}
-      END`,
+
+  for (const { key, maxFailures } of keys) {
+    await db.insert(authLoginAttempts).values({
+      key,
+      failureCount: 1,
+      windowStartedAt: now,
       updatedAt: now
-    }
-  })
+    }).onConflictDoUpdate({
+      target: authLoginAttempts.key,
+      set: {
+        failureCount: sql`CASE WHEN ${authLoginAttempts.windowStartedAt} <= ${windowExpired} THEN 1 ELSE ${authLoginAttempts.failureCount} + 1 END`,
+        windowStartedAt: sql`CASE WHEN ${authLoginAttempts.windowStartedAt} <= ${windowExpired} THEN ${now} ELSE ${authLoginAttempts.windowStartedAt} END`,
+        lockedUntil: sql`CASE
+          WHEN ${authLoginAttempts.windowStartedAt} <= ${windowExpired} THEN NULL
+          WHEN ${authLoginAttempts.failureCount} + 1 >= ${maxFailures} THEN ${lockedUntil}
+          ELSE ${authLoginAttempts.lockedUntil}
+        END`,
+        updatedAt: now
+      }
+    })
+  }
 }
 
 export async function clearLoginFailures(email: string): Promise<void> {
-  const key = await getLoginAttemptKey(email)
+  const key = await hashAttemptKey('vivero-login', email.trim().toLowerCase())
   const db = useDrizzle()
   await db.delete(authLoginAttempts).where(eq(authLoginAttempts.key, key))
 }
@@ -162,7 +284,8 @@ export async function verifyCredentials(event: H3Event, email: string, password:
       name: users.name,
       email: users.email,
       password: users.password,
-      role: users.role
+      role: users.role,
+      tokenVersion: users.tokenVersion
     })
     .from(users)
     .where(and(sql`lower(${users.email}) = ${normalizedEmail}`, notDeleted(users)))
@@ -181,7 +304,13 @@ export async function verifyCredentials(event: H3Event, email: string, password:
     })
   }
 
-  return { id, name: user.name, email: user.email, role: user.role }
+  return {
+    id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    tokenVersion: user.tokenVersion
+  }
 }
 
 export async function setAuthSession(event: H3Event, user: AuthUser): Promise<void> {
@@ -189,6 +318,7 @@ export async function setAuthSession(event: H3Event, user: AuthUser): Promise<vo
     userId: user.id,
     email: user.email,
     role: user.role,
+    tokenVersion: user.tokenVersion,
     expiresAt: Date.now() + SESSION_DURATION_SECONDS * 1000
   }
   const encodedPayload = encodeBase64Url(new TextEncoder().encode(JSON.stringify(payload)))
@@ -259,6 +389,9 @@ export async function getAuthSession(event: H3Event): Promise<SessionPayload | n
     && payload.email.length > 0
     && 'role' in payload
     && (payload.role === 'admin' || payload.role === 'encargado' || payload.role === 'vendedor' || payload.role === 'operario' || payload.role === 'user' || payload.role === null)
+    && 'tokenVersion' in payload
+    && typeof payload.tokenVersion === 'number'
+    && Number.isSafeInteger(payload.tokenVersion)
     && 'expiresAt' in payload
     && typeof payload.expiresAt === 'number'
     && payload.expiresAt > Date.now()
@@ -267,19 +400,27 @@ export async function getAuthSession(event: H3Event): Promise<SessionPayload | n
       id: users.id,
       name: users.name,
       email: users.email,
-      role: users.role
+      role: users.role,
+      tokenVersion: users.tokenVersion
     }).from(users)
       .where(and(eq(users.id, payload.userId), sql`${users.deletedAt} is null`))
       .limit(1)
-    if (!user) return null
+    if (!user || user.tokenVersion !== payload.tokenVersion) return null
 
     const id = Number(user.id)
     if (!Number.isSafeInteger(id) || id <= 0) return null
-    event.context.user = { id, name: user.name, email: user.email, role: user.role }
+    event.context.user = {
+      id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      tokenVersion: user.tokenVersion
+    }
     return {
       userId: payload.userId,
       email: user.email,
       role: user.role,
+      tokenVersion: user.tokenVersion,
       expiresAt: payload.expiresAt
     }
   }

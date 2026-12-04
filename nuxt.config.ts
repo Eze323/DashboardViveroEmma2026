@@ -2,6 +2,7 @@
 const environment = (globalThis as typeof globalThis & {
   process?: { env?: Record<string, string | undefined> }
 }).process?.env ?? {}
+const isProduction = environment.NODE_ENV === 'production'
 
 export default defineNuxtConfig({
   modules: [
@@ -20,14 +21,27 @@ export default defineNuxtConfig({
   css: ['~/assets/css/main.css'],
 
   runtimeConfig: {
-    jwtSecret: environment.NODE_ENV === 'development' ? environment.JWT_SECRET ?? '' : '',
-    databaseUrl: environment.NODE_ENV === 'development' ? environment.DATABASE_URL ?? environment.DIRECT_URL ?? '' : '',
-    imgbbApiKey: environment.IMGBB_API_KEY ?? ''
+    jwtSecret: environment.NUXT_JWT_SECRET ?? environment.JWT_SECRET ?? '',
+    databaseUrl: environment.NUXT_DATABASE_URL ?? environment.DATABASE_URL ?? environment.DIRECT_URL ?? '',
+    imgbbApiKey: environment.NUXT_IMGBB_API_KEY ?? environment.IMGBB_API_KEY ?? ''
   },
 
   routeRules: {
+    '/**': {
+      headers: {
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Content-Security-Policy': 'frame-ancestors \'none\'; base-uri \'self\'; form-action \'self\'',
+        ...(isProduction ? { 'Strict-Transport-Security': 'max-age=31536000' } : {})
+      }
+    },
     '/api/**': {
-      cors: true
+      headers: {
+        'Cache-Control': 'no-store'
+      }
     },
     '/products': {
       redirect: '/admin/productos'
@@ -109,18 +123,7 @@ export default defineNuxtConfig({
         },
         {
           urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
-          handler: 'NetworkFirst',
-          options: {
-            cacheName: 'api-cache',
-            networkTimeoutSeconds: 5,
-            expiration: {
-              maxEntries: 50,
-              maxAgeSeconds: 60 * 5
-            },
-            cacheableResponse: {
-              statuses: [0, 200]
-            }
-          }
+          handler: 'NetworkOnly'
         }
       ]
     },

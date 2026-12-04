@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { h, resolveComponent } from 'vue'
 import type { DropdownMenuItem, TableColumn } from '@nuxt/ui'
+import { storeToRefs } from 'pinia'
+import QRCode from 'qrcode'
 import { useSalesDraftStore } from '~/stores/salesDraft'
 import { downloadCsv } from '~/utils/csv'
 import type { ManagementField, ManagementRow, ViveroSection } from '~/utils/vivero'
@@ -42,6 +44,21 @@ interface ReceiptData {
   status: string
   invoiceType: number
   invoiceNumber: string
+  invoiceDate: string | null
+  pointOfSale: number | null
+  netAmount: number | null
+  vatAmount: number | null
+  cae: string
+  caeExpiration: string
+  qrUrl: string
+  issuer: {
+    cuit: string
+    name: string
+    address: string
+    ivaCondition: string
+    grossIncome: string
+    activityStartDate: string
+  }
   items: Array<{
     productId: number
     name: string
@@ -49,6 +66,7 @@ interface ReceiptData {
     quantity: number
     price: number
     subtotal: number
+    vatAmount: number
   }>
 }
 
@@ -67,6 +85,7 @@ const databaseSections: ViveroSection[] = [
   'ubicaciones',
   'zonas'
 ]
+const issuingInvoiceId = ref<string | null>(null)
 const editableSections: ViveroSection[] = [
   'productos',
   'clientes',
@@ -131,6 +150,8 @@ const displayFieldLabels: Record<string, string> = {
 const route = useRoute()
 const toast = useToast()
 const salesDraftStore = useSalesDraftStore()
+const { draft: salesDraft, hasUnpricedLines, hasStockIssues } = storeToRefs(salesDraftStore)
+const { isAdmin, isManagerOrAdmin } = useAuthSession()
 const UBadge = resolveComponent('UBadge')
 const UButton = resolveComponent('UButton')
 const UInputComponent = resolveComponent('UInput')
@@ -138,8 +159,20 @@ const USelectComponent = resolveComponent('USelect')
 const section = computed(() => String(route.params.section) as ViveroSection)
 const managementModule = computed(() => viveroModules[section.value])
 const isDatabaseSection = computed(() => databaseSections.includes(section.value))
-const isEditable = computed(() => editableSections.includes(section.value))
-const supportsArchive = computed(() => archiveSections.includes(section.value))
+const canWriteCurrentSection = computed(() => {
+  if (section.value === 'accesos') return isAdmin.value
+  if (['productos', 'proveedores', 'compras', 'precios-proveedor', 'precios-maceta', 'ubicaciones', 'zonas'].includes(section.value)) {
+    return isManagerOrAdmin.value
+  }
+  return true
+})
+const canDeleteCurrentSection = computed(() => {
+  if (section.value === 'productos' || section.value === 'accesos') return isAdmin.value
+  if (section.value === 'clientes') return isManagerOrAdmin.value
+  return canWriteCurrentSection.value
+})
+const isEditable = computed(() => editableSections.includes(section.value) && canWriteCurrentSection.value)
+const supportsArchive = computed(() => archiveSections.includes(section.value) && canDeleteCurrentSection.value)
 
 const page = ref(1)
 const pageSize = ref('20')
@@ -294,9 +327,23 @@ watch(() => form.imageUrl, (newUrl) => {
   }
 })
 
-watch(modalOpen, (isOpen) => {
-  if (!isOpen) salesDraftStore.cancelEditDraft()
-})
+const cancellingSaleModal = ref(false)
+const pausingSaleModal = ref(false)
+
+watch([modalOpen, section], ([isOpen, currentSection]) => {
+  salesDraftStore.isComposerOpen = isOpen && currentSection === 'ventas'
+  if (!isOpen && currentSection === 'ventas') {
+    if (cancellingSaleModal.value) {
+      cancellingSaleModal.value = false
+      salesDraftStore.cancelEditDraft()
+      return
+    }
+    if (!pausingSaleModal.value) {
+      salesDraftStore.pauseDraft(editingRecord.value?.id ?? null)
+    }
+    pausingSaleModal.value = false
+  }
+}, { immediate: true })
 
 function currency(value: number): string {
   return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 2 }).format(value)
@@ -487,7 +534,7 @@ const columns = computed<TableColumn<ManagementRow>[]>(() => {
       id: 'acciones',
       header: 'Acciones',
       cell: ({ row }) => h('div', { class: 'flex min-w-max justify-end gap-1' }, [
-        section.value === 'productos' && !isRecordArchived(row.original)
+        section.value === 'productos' && isEditable.value && !isRecordArchived(row.original)
           ? h(UButton, {
               'icon': row.original.estado === 'Borrador' ? 'i-lucide-eye' : 'i-lucide-eye-off',
               'color': row.original.estado === 'Borrador' ? 'success' : 'neutral',
@@ -523,6 +570,20 @@ const columns = computed<TableColumn<ManagementRow>[]>(() => {
               'aria-label': 'Compartir comprobante PDF',
               'title': 'Compartir PDF',
               'onClick': () => shareReceipt(row.original)
+            })
+          : null,
+        (section.value === 'ventas' || section.value === 'facturas') && isManagerOrAdmin.value && row.original.estadoFactura === 'unknown' && !row.original.cae
+          ? h(UButton, {
+              'icon': 'i-lucide-refresh-cw',
+              'color': 'warning',
+              'variant': 'ghost',
+              'size': 'sm',
+              'class': 'min-h-10 min-w-10',
+              'aria-label': 'Conciliar factura con ARCA',
+              'title': 'Conciliar ARCA',
+              'loading': reconcilingInvoiceId.value === String(row.original.id),
+              'disabled': Boolean(reconcilingInvoiceId.value),
+              'onClick': () => openReconcileModal(row.original)
             })
           : null,
         isEditable.value && !isRecordArchived(row.original) && isSaleEditable(row.original)
@@ -679,6 +740,7 @@ async function openEditModal(record: ManagementRow) {
     if (section.value === 'ventas') {
       const receipt = await $fetch<ReceiptData>(`/api/management/ventas/${record.id}/receipt`)
       salesDraftStore.startEditDraft({
+        saleId: String(record.id),
         customerId: recordValue(record.clienteId),
         date: recordValue(record.fecha),
         seller: recordValue(record.vendedor),
@@ -778,7 +840,7 @@ async function uploadProductImage(file: File | null, fromUrl?: string) {
   }
 }
 
-async function saveDatabaseRecord() {
+async function saveDatabaseRecord(): Promise<string | undefined> {
   if (section.value === 'ventas') {
     await salesDraftStore.hydrateDraft()
     const draft = salesDraftStore.draft
@@ -792,9 +854,12 @@ async function saveDatabaseRecord() {
     const url = editingRecord.value
       ? `/api/management/ventas/${editingRecord.value.id}`
       : '/api/management/ventas'
-    if (editingRecord.value) await $fetch(url, { method: 'PUT', body: payload })
-    else await $fetch(url, { method: 'POST', body: payload })
-    return
+    if (editingRecord.value) {
+      await $fetch(url, { method: 'PUT', body: payload })
+      return
+    }
+    const response = await $fetch<{ data: { id: string } }>(url, { method: 'POST', body: payload })
+    return response.data.id
   }
 
   const payload = payloadFromForm()
@@ -848,7 +913,13 @@ async function saveRecord() {
   if (isSaving.value) return
   isSaving.value = true
   try {
-    if (isDatabaseSection.value) await saveDatabaseRecord()
+    const shouldIssueInvoice = section.value === 'ventas'
+      && !editingRecord.value
+      && isManagerOrAdmin.value
+      && salesDraftStore.draft.requestInvoice
+      && salesDraftStore.draft.status === 'Completada'
+    let createdSaleId: string | undefined
+    if (isDatabaseSection.value) createdSaleId = await saveDatabaseRecord()
     else saveDemoRecord()
     toast.add({
       title: editingRecord.value ? 'Registro actualizado' : 'Registro creado',
@@ -859,7 +930,36 @@ async function saveRecord() {
     })
     if (section.value === 'ventas') salesDraftStore.clearDraft()
     modalOpen.value = false
-    if (isDatabaseSection.value) await refresh()
+    if (shouldIssueInvoice && createdSaleId) {
+      issuingInvoiceId.value = createdSaleId
+      try {
+        const invoice = await requestAfipInvoice(createdSaleId)
+        toast.add({
+          title: 'Factura autorizada por AFIP',
+          description: `Comprobante ${invoice.invoiceNumber} · CAE ${invoice.cae} · vence ${invoice.caeExpiration}`,
+          color: 'success'
+        })
+      } catch (error) {
+        toast.add({
+          title: 'Venta guardada; factura pendiente',
+          description: error instanceof Error ? error.message : 'La venta está registrada. Revisa ARCA y vuelve a facturarla desde el historial.',
+          color: 'warning'
+        })
+      } finally {
+        issuingInvoiceId.value = null
+      }
+    }
+    if (isDatabaseSection.value) {
+      try {
+        await refresh()
+      } catch {
+        toast.add({
+          title: 'No se actualizó la lista',
+          description: 'El cambio se guardó, pero no se pudo recargar el historial.',
+          color: 'warning'
+        })
+      }
+    }
   } catch (error) {
     toast.add({
       title: 'No se pudo guardar',
@@ -1098,6 +1198,134 @@ async function applyCategoryPriceAdjustment(): Promise<void> {
   }
 }
 
+const reconcilingInvoiceId = ref<string | null>(null)
+const reconcileModalOpen = ref(false)
+const reconcileTargetRow = ref<ManagementRow | null>(null)
+const reconcileMessage = ref('')
+const isReconcilingInvoice = ref(false)
+
+async function requestAfipInvoice(id: string): Promise<{ invoiceNumber: number, cae: string, caeExpiration: string }> {
+  const response = await $fetch<{ data: { invoiceNumber: number, cae: string, caeExpiration: string } }>(`/api/sales/${id}/invoice`, {
+    method: 'POST'
+  })
+  return response.data
+}
+
+function openReconcileModal(row: ManagementRow) {
+  reconcileTargetRow.value = row
+  reconcileMessage.value = ''
+  reconcileModalOpen.value = true
+}
+
+async function runInvoiceReconciliation(action: 'query_arca' | 'reset_unbilled') {
+  if (!reconcileTargetRow.value || isReconcilingInvoice.value) return
+  const saleId = String(reconcileTargetRow.value.id)
+  isReconcilingInvoice.value = true
+  reconcilingInvoiceId.value = saleId
+  try {
+    const response = await $fetch<{
+      reconciled: boolean
+      billingStatus: string
+      message: string
+    }>(`/api/sales/${saleId}/invoice-reconcile`, {
+      method: 'POST',
+      body: { action }
+    })
+    reconcileMessage.value = response.message
+    await refresh()
+    if (response.reconciled || response.billingStatus === 'unbilled') {
+      toast.add({
+        title: response.reconciled ? 'Comprobante conciliado' : 'Venta liberada',
+        description: response.message,
+        color: 'success'
+      })
+      reconcileModalOpen.value = false
+    }
+  } catch (error: unknown) {
+    const err = error as { data?: { statusMessage?: string }, statusMessage?: string }
+    reconcileMessage.value = err.data?.statusMessage || err.statusMessage || 'No se pudo consultar ARCA.'
+  } finally {
+    isReconcilingInvoice.value = false
+    reconcilingInvoiceId.value = null
+  }
+}
+
+async function pauseCurrentSale(targetPath?: string) {
+  pausingSaleModal.value = true
+  salesDraftStore.pauseDraft(editingRecord.value?.id ?? null)
+  modalOpen.value = false
+  if (targetPath) {
+    await navigateTo(targetPath)
+  } else {
+    toast.add({
+      title: 'Venta pausada',
+      description: 'Podés navegar por el panel para crear o editar productos y reanudar la venta desde la barra inferior.',
+      color: 'primary'
+    })
+  }
+}
+
+function closeAndCancelModal() {
+  if (section.value === 'ventas') {
+    cancellingSaleModal.value = true
+  }
+  modalOpen.value = false
+}
+
+async function resumePausedSaleModal() {
+  if (section.value !== 'ventas' || !salesDraftStore.hasPausedDraft) return
+  salesDraftStore.resumeNonce = 0
+  if (salesDraftStore.editingExistingSale && salesDraftStore.editingSaleId) {
+    editingRecord.value = { id: salesDraftStore.editingSaleId }
+  } else {
+    editingRecord.value = null
+  }
+  salesDraftStore.resumePausedDraft()
+  saleComposerKey.value += 1
+  modalOpen.value = true
+  try {
+    await loadFormOptions()
+    if (salesDraftStore.draft.lines.length) {
+      await salesDraftStore.hydrateDraft()
+    }
+  } catch {
+    toast.add({
+      title: 'No se pudieron actualizar algunos productos',
+      description: 'Revisa los artículos del carrito antes de confirmar.',
+      color: 'warning'
+    })
+  }
+}
+
+watch([section, () => salesDraftStore.resumeNonce], ([currentSection, nonce]) => {
+  if (currentSection === 'ventas' && nonce > 0 && salesDraftStore.hasPausedDraft) {
+    resumePausedSaleModal()
+  }
+}, { immediate: true })
+
+async function issueAfipInvoice(row: ManagementRow) {
+  if (issuingInvoiceId.value) return
+  issuingInvoiceId.value = String(row.id)
+  try {
+    const invoice = await requestAfipInvoice(String(row.id))
+    toast.add({
+      title: 'Factura autorizada por AFIP',
+      description: `Comprobante ${invoice.invoiceNumber} · CAE ${invoice.cae} · vence ${invoice.caeExpiration}`,
+      color: 'success'
+    })
+    await refresh()
+  } catch (error) {
+    await refresh()
+    toast.add({
+      title: 'No se pudo confirmar la factura',
+      description: error instanceof Error ? error.message : 'Revisa el estado del comprobante en ARCA antes de volver a intentarlo.',
+      color: 'error'
+    })
+  } finally {
+    issuingInvoiceId.value = null
+  }
+}
+
 async function shareReceipt(row: ManagementRow) {
   try {
     const receipt = await $fetch<ReceiptData>(`/api/management/facturas/${row.id}/receipt`)
@@ -1118,10 +1346,16 @@ async function shareReceipt(row: ManagementRow) {
       y += wrapped.length * 5 + 2
     }
 
-    addLine('VIVERO EMMA', 18, true)
-    addLine('COMPROBANTE INTERNO · NO FISCAL', 12, true)
+    addLine(receipt.nonFiscal ? 'VIVERO EMMA' : receipt.issuer.name, 18, true)
+    addLine(receipt.nonFiscal ? 'COMPROBANTE INTERNO · NO FISCAL' : `FACTURA ${receipt.invoiceType === 11 ? 'C' : 'B'}`, 12, true)
+    if (!receipt.nonFiscal) {
+      addLine(`CUIT: ${receipt.issuer.cuit} · Punto de venta: ${String(receipt.pointOfSale).padStart(5, '0')} · Comprobante: ${String(receipt.invoiceNumber).padStart(8, '0')}`)
+      addLine(`Condición IVA: ${receipt.issuer.ivaCondition}`)
+      addLine(`Domicilio: ${receipt.issuer.address}`)
+      addLine(`Ingresos brutos: ${receipt.issuer.grossIncome} · Inicio de actividades: ${receipt.issuer.activityStartDate}`)
+    }
     addLine(`Comprobante: ${receipt.invoiceNumber || `#${receipt.id}`}`)
-    addLine(`Fecha: ${receipt.date}${receipt.time ? ` ${receipt.time}` : ''}`)
+    addLine(`Fecha: ${receipt.invoiceDate ?? receipt.date}${receipt.time ? ` ${receipt.time}` : ''}`)
     addLine(`Estado: ${receipt.status}`)
     y += 3
     addLine(`Cliente: ${receipt.customer}`, 11, true)
@@ -1132,20 +1366,40 @@ async function shareReceipt(row: ManagementRow) {
     y += 5
     addLine('DETALLE', 11, true)
     for (const item of receipt.items) {
-      addLine(`${item.quantity} × ${item.name}${item.size ? ` · Maceta ${item.size}` : ''} · ${currency(item.price)} = ${currency(item.subtotal)}`)
+      addLine(`${item.quantity} × ${item.name}${item.size ? ` · Maceta ${item.size}` : ''} · ${currency(item.price)} = ${currency(item.subtotal)}${item.vatAmount > 0 ? ` · IVA ${currency(item.vatAmount)}` : ''}`)
     }
     y += 3
+    if (!receipt.nonFiscal) {
+      addLine(`${receipt.invoiceType === 11 ? 'Importe neto' : 'Neto gravado'}: ${currency(receipt.netAmount ?? 0)}`)
+      if (receipt.invoiceType !== 11) addLine(`IVA: ${currency(receipt.vatAmount ?? 0)}`)
+      addLine(`CAE: ${receipt.cae}`)
+      addLine(`Vencimiento CAE: ${receipt.caeExpiration}`)
+    }
     addLine(`TOTAL: ${currency(receipt.total)}`, 14, true)
     addLine(`Atendido por: ${receipt.seller}`)
-    y += 6
-    addLine('Este documento es un comprobante interno y no reemplaza una factura fiscal autorizada por ARCA.', 9)
+    if (receipt.nonFiscal) {
+      y += 6
+      addLine('Este documento es un comprobante interno y no reemplaza una factura fiscal autorizada por ARCA.', 9)
+    } else if (receipt.qrUrl) {
+      if (y + 42 > 280) {
+        pdf.addPage()
+        y = 18
+      }
+      const qrImage = await QRCode.toDataURL(receipt.qrUrl, { errorCorrectionLevel: 'M', margin: 1, width: 256 })
+      pdf.addImage(qrImage, 'PNG', margin, y, 35, 35)
+      y += 40
+      addLine('Código QR para consulta del comprobante en ARCA.', 9)
+    }
 
-    const file = new File([pdf.output('blob')], `comprobante-${receipt.id}.pdf`, { type: 'application/pdf' })
+    const fileName = receipt.nonFiscal
+      ? `comprobante-${receipt.id}.pdf`
+      : `factura-${receipt.pointOfSale}-${receipt.invoiceNumber}.pdf`
+    const file = new File([pdf.output('blob')], fileName, { type: 'application/pdf' })
     if (navigator.canShare?.({ files: [file] }) && navigator.share) {
       await navigator.share({
         files: [file],
-        title: `Comprobante ${receipt.id} · Vivero Emma`,
-        text: 'Comprobante interno no fiscal de Vivero Emma.'
+        title: receipt.nonFiscal ? `Comprobante ${receipt.id} · Vivero Emma` : `Factura ${receipt.invoiceNumber} · Vivero Emma`,
+        text: receipt.nonFiscal ? 'Comprobante interno no fiscal de Vivero Emma.' : `Factura electrónica con CAE ${receipt.cae}.`
       })
       return
     }
@@ -1237,7 +1491,7 @@ function getProductCardActions(row: ManagementRow): DropdownMenuItem[][] {
 
   const items: DropdownMenuItem[] = []
 
-  if (!isArchived) {
+  if (!isArchived && isEditable.value) {
     items.push({
       label: isDraft ? 'Publicar producto' : 'Ocultar producto',
       icon: isDraft ? 'i-lucide-eye' : 'i-lucide-eye-off',
@@ -1480,7 +1734,7 @@ async function saveQuickStock() {
 
         <div v-if="canExportData" class="mb-4 flex flex-wrap justify-end gap-2">
           <UButton
-            v-if="section === 'productos'"
+            v-if="section === 'productos' && isManagerOrAdmin"
             label="Ingresar reposición"
             icon="i-lucide-package-plus"
             color="primary"
@@ -1489,7 +1743,7 @@ async function saveQuickStock() {
             class="min-h-11"
           />
           <UButton
-            v-if="section === 'productos'"
+            v-if="section === 'productos' && isManagerOrAdmin"
             label="Ajuste masivo de precios"
             icon="i-lucide-tags"
             color="neutral"
@@ -1689,6 +1943,17 @@ async function saveQuickStock() {
                 </div>
                 <div v-if="isEditable || section === 'facturas'" class="flex flex-wrap justify-end gap-2 border-t border-default pt-3">
                   <UButton
+                    v-if="section === 'ventas' && isManagerOrAdmin && row.estado === 'Completada' && !row.cae && row.estadoFactura === 'unbilled'"
+                    label="Emitir factura AFIP"
+                    icon="i-lucide-receipt-text"
+                    color="success"
+                    variant="subtle"
+                    class="min-h-11 touch-manipulation"
+                    :loading="issuingInvoiceId === String(row.id)"
+                    :disabled="Boolean(issuingInvoiceId)"
+                    @click="issueAfipInvoice(row)"
+                  />
+                  <UButton
                     v-if="section === 'ventas' && canCompleteSale(row)"
                     label="Completar venta"
                     icon="i-lucide-check"
@@ -1705,6 +1970,17 @@ async function saveQuickStock() {
                     variant="subtle"
                     class="min-h-11 touch-manipulation"
                     @click="shareReceipt(row)"
+                  />
+                  <UButton
+                    v-if="(section === 'ventas' || section === 'facturas') && isManagerOrAdmin && row.estadoFactura === 'unknown' && !row.cae"
+                    label="Conciliar ARCA"
+                    icon="i-lucide-refresh-cw"
+                    color="warning"
+                    variant="subtle"
+                    class="min-h-11 touch-manipulation"
+                    :loading="reconcilingInvoiceId === String(row.id)"
+                    :disabled="Boolean(reconcilingInvoiceId)"
+                    @click="openReconcileModal(row)"
                   />
                   <UButton
                     v-if="isEditable && !isRecordArchived(row) && isSaleEditable(row)"
@@ -1850,126 +2126,140 @@ async function saveQuickStock() {
           <ManagementSaleComposer
             v-if="section === 'ventas'"
             :key="saleComposerKey"
-            v-model="salesDraftStore.draft"
+            v-model="salesDraft"
             :customers="customerOptions"
+            :can-issue-invoice="isManagerOrAdmin"
             :allow-new-customer="!editingRecord"
             :is-editing="Boolean(editingRecord)"
+            @pause-navigate="pauseCurrentSale"
           />
 
           <template v-else>
-            <template v-for="formField in visibleFields" :key="formField.key">
-              <UFormField
-                :label="formField.label"
-                :name="formField.key"
-                :required="formField.required || (section === 'accesos' && formField.key === 'password' && !editingRecord)"
-                :description="formField.help"
-              >
-                <template #default>
-                  <div v-if="section === 'productos' && formField.key === 'imageUrl'" class="space-y-3">
-                    <div class="flex flex-col gap-2 sm:flex-row">
-                      <UInput
-                        v-model="form.imageUrl"
-                        type="url"
-                        placeholder="https://... o pega una URL"
-                        class="w-full text-base sm:text-sm min-h-11"
-                      />
-                      <UButton
-                        label="Subir imagen"
-                        icon="i-lucide-upload"
-                        color="primary"
-                        variant="subtle"
-                        class="min-h-11 shrink-0 touch-manipulation"
-                        :loading="isUploadingProductImage"
-                        :disabled="!form.imageUrl || isUploadingProductImage"
-                        @click="uploadProductImage(null, form.imageUrl)"
-                      />
-                    </div>
-                    <div class="flex items-center gap-3">
-                      <input
-                        id="product-image-file-input"
-                        ref="imageInputRef"
-                        type="file"
-                        accept="image/*"
-                        class="hidden"
-                        @change="async (event) => {
-                          const file = (event.target as HTMLInputElement).files?.[0] ?? null
-                          if (!file) return
-                          await uploadProductImage(file)
-                          ;(event.target as HTMLInputElement).value = ''
-                        }"
-                      >
-                      <UButton
-                        label="Elegir archivo"
-                        icon="i-lucide-image"
-                        color="neutral"
-                        variant="subtle"
-                        class="min-h-11 touch-manipulation"
-                        @click="triggerImagePicker"
-                      />
-                      <span v-if="imageUploadError" class="text-xs text-error">{{ imageUploadError }}</span>
-                    </div>
-                    <button
-                      v-if="form.imageUrl && !failedProductImages[form.imageUrl]"
-                      type="button"
-                      class="block max-w-full rounded-xl border border-default p-1 focus-visible:outline-2 focus-visible:outline-primary touch-manipulation"
-                      aria-label="Ampliar vista previa de la imagen"
-                      @click="focusedProductImage = { src: form.imageUrl, alt: form.nombre || 'Vista previa del producto' }"
-                    >
-                      <img
-                        :src="form.imageUrl"
-                        :alt="form.nombre || 'Vista previa del producto'"
-                        class="max-h-48 max-w-full rounded-lg object-contain"
-                        loading="lazy"
-                        @error="markProductImageFailed(form.imageUrl)"
-                      >
-                    </button>
-                    <p v-else class="text-xs text-muted">
-                      {{ form.imageUrl ? 'No se pudo cargar la imagen desde esa URL.' : 'Puedes pegar una URL o elegir un archivo para cargarla en imgbb.' }}
-                    </p>
-                  </div>
-                  <div v-else-if="section === 'productos' && formField.key === 'categoria'" class="flex gap-2">
-                    <USelect
-                      v-model="form.categoryId"
-                      :items="categoryOptions"
-                      :disabled="categoryOptions.length === 0"
-                      placeholder="Selecciona una categoría"
+            <UFormField
+              v-for="formField in visibleFields"
+              :key="formField.key"
+              :label="formField.label"
+              :name="formField.key"
+              :required="formField.required || (section === 'accesos' && formField.key === 'password' && !editingRecord)"
+              :description="formField.help"
+            >
+              <template #default>
+                <div v-if="section === 'productos' && formField.key === 'imageUrl'" class="space-y-3">
+                  <div class="flex flex-col gap-2 sm:flex-row">
+                    <UInput
+                      v-model="form.imageUrl"
+                      type="url"
+                      placeholder="https://... o pega una URL"
                       class="w-full text-base sm:text-sm min-h-11"
                     />
                     <UButton
-                      label="+ Nueva categoría"
-                      color="neutral"
+                      label="Subir imagen"
+                      icon="i-lucide-upload"
+                      color="primary"
                       variant="subtle"
                       class="min-h-11 shrink-0 touch-manipulation"
-                      @click="categoryModalOpen = true"
+                      :loading="isUploadingProductImage"
+                      :disabled="!form.imageUrl || isUploadingProductImage"
+                      @click="uploadProductImage(null, form.imageUrl)"
                     />
                   </div>
-                  <component
-                    :is="formField.type === 'select' ? USelectComponent : UInputComponent"
-                    v-else
-                    v-model="form[formField.key]"
-                    :items="formField.type === 'select'
-                      ? formField.key === 'productoId' ? productOptions : formField.key === 'proveedorId' ? supplierOptions : formField.options ?? []
-                      : undefined"
-                    :type="formField.type === 'select' ? undefined : formField.type ?? 'text'"
-                    :min="formField.type === 'number' ? 0 : undefined"
-                    :step="formField.format === 'currency' ? '0.01' : formField.type === 'number' ? '1' : undefined"
-                    :disabled="formField.readonly"
-                    :placeholder="section === 'productos' && formField.key === 'imageUrl' ? 'https://...' : undefined"
+                  <div class="flex items-center gap-3">
+                    <input
+                      id="product-image-file-input"
+                      ref="imageInputRef"
+                      type="file"
+                      accept="image/*"
+                      class="hidden"
+                      @change="async (event) => {
+                        const file = (event.target as HTMLInputElement).files?.[0] ?? null
+                        if (!file) return
+                        await uploadProductImage(file)
+                        ;(event.target as HTMLInputElement).value = ''
+                      }"
+                    >
+                    <UButton
+                      label="Elegir archivo"
+                      icon="i-lucide-image"
+                      color="neutral"
+                      variant="subtle"
+                      class="min-h-11 touch-manipulation"
+                      @click="triggerImagePicker"
+                    />
+                    <span v-if="imageUploadError" class="text-xs text-error">{{ imageUploadError }}</span>
+                  </div>
+                  <button
+                    v-if="form.imageUrl && !failedProductImages[form.imageUrl]"
+                    type="button"
+                    class="block max-w-full rounded-xl border border-default p-1 focus-visible:outline-2 focus-visible:outline-primary touch-manipulation"
+                    aria-label="Ampliar vista previa de la imagen"
+                    @click="focusedProductImage = { src: form.imageUrl, alt: form.nombre || 'Vista previa del producto' }"
+                  >
+                    <img
+                      :src="form.imageUrl"
+                      :alt="form.nombre || 'Vista previa del producto'"
+                      class="max-h-48 max-w-full rounded-lg object-contain"
+                      loading="lazy"
+                      @error="markProductImageFailed(form.imageUrl)"
+                    >
+                  </button>
+                  <p v-else class="text-xs text-muted">
+                    {{ form.imageUrl ? 'No se pudo cargar la imagen desde esa URL.' : 'Puedes pegar una URL o elegir un archivo para cargarla en imgbb.' }}
+                  </p>
+                </div>
+                <div v-else-if="section === 'productos' && formField.key === 'categoria'" class="flex gap-2">
+                  <USelect
+                    v-model="form.categoryId"
+                    :items="categoryOptions"
+                    :disabled="categoryOptions.length === 0"
+                    placeholder="Selecciona una categoría"
                     class="w-full text-base sm:text-sm min-h-11"
                   />
-                </template>
-              </UFormField>
-            </template>
+                  <UButton
+                    label="+ Nueva categoría"
+                    color="neutral"
+                    variant="subtle"
+                    class="min-h-11 shrink-0 touch-manipulation"
+                    @click="categoryModalOpen = true"
+                  />
+                </div>
+                <component
+                  :is="formField.type === 'select' ? USelectComponent : UInputComponent"
+                  v-else
+                  v-model="form[formField.key]"
+                  :items="formField.type === 'select'
+                    ? formField.key === 'productoId' ? productOptions : formField.key === 'proveedorId' ? supplierOptions : formField.options ?? []
+                    : undefined"
+                  :type="formField.type === 'select' ? undefined : formField.type ?? 'text'"
+                  :min="formField.type === 'number' ? 0 : undefined"
+                  :step="formField.format === 'currency' ? '0.01' : formField.type === 'number' ? '1' : undefined"
+                  :disabled="formField.readonly"
+                  :placeholder="section === 'productos' && formField.key === 'imageUrl' ? 'https://...' : undefined"
+                  class="w-full text-base sm:text-sm min-h-11"
+                />
+              </template>
+            </UFormField>
           </template>
         </div>
 
-        <div class="sticky bottom-0 -mx-4 -mb-4 bg-elevated/95 backdrop-blur-md border-t border-default p-4 shadow-lg grid grid-cols-2 gap-2 z-10">
+        <div
+          class="sticky bottom-0 -mx-4 -mb-4 bg-elevated/95 backdrop-blur-md border-t border-default p-4 shadow-lg grid gap-2 z-10"
+          :class="section === 'ventas' ? 'grid-cols-3' : 'grid-cols-2'"
+        >
           <UButton
             label="Cancelar"
             color="neutral"
             variant="subtle"
             class="min-h-11 touch-manipulation"
-            @click="modalOpen = false"
+            @click="closeAndCancelModal"
+          />
+          <UButton
+            v-if="section === 'ventas'"
+            label="Minimizar"
+            icon="i-lucide-minimize-2"
+            color="neutral"
+            variant="outline"
+            class="min-h-11 touch-manipulation"
+            @click="pauseCurrentSale()"
           />
           <UButton
             :label="section === 'ventas' ? editingRecord ? 'Guardar cambios' : 'Cobrar venta' : editingRecord ? 'Guardar cambios' : 'Crear registro'"
@@ -1977,9 +2267,9 @@ async function saveQuickStock() {
             type="submit"
             :loading="isSaving"
             :disabled="section === 'ventas' && (
-              !salesDraftStore.draft.lines.length
-              || salesDraftStore.hasUnpricedLines
-              || salesDraftStore.hasStockIssues
+              !salesDraft.lines.length
+              || hasUnpricedLines
+              || hasStockIssues
             )"
             class="min-h-11 touch-manipulation font-semibold"
           />
@@ -2274,6 +2564,54 @@ async function saveQuickStock() {
             class="min-h-11"
             :loading="isCompletingSale"
             @click="completeSale"
+          />
+        </div>
+      </div>
+    </template>
+  </UModal>
+
+  <UModal
+    v-model:open="reconcileModalOpen"
+    title="Conciliar comprobante con ARCA"
+    :description="reconcileTargetRow
+      ? `Venta #${reconcileTargetRow.id} · ${recordValue(reconcileTargetRow.cliente)} · ${currency(Number(reconcileTargetRow.total ?? 0))}`
+      : 'Verifica el estado del último comprobante emitido en ARCA.'"
+    :ui="{ content: 'sm:max-w-lg' }"
+  >
+    <template #body>
+      <div class="space-y-4">
+        <UAlert
+          color="warning"
+          variant="subtle"
+          icon="i-lucide-alert-triangle"
+          title="Comprobante en estado incierto"
+          description="ARCA no confirmó si la factura se emitió. Primero consulta el último comprobante en ARCA; solo si verificaste que no se emitió, libera la venta para reintentar."
+        />
+
+        <UAlert
+          v-if="reconcileMessage"
+          color="neutral"
+          variant="subtle"
+          :description="reconcileMessage"
+        />
+
+        <div class="flex flex-col gap-2 sm:flex-row">
+          <UButton
+            label="Consultar ARCA automáticamente"
+            icon="i-lucide-search-check"
+            color="primary"
+            class="min-h-11 flex-1 justify-center"
+            :loading="isReconcilingInvoice"
+            @click="runInvoiceReconciliation('query_arca')"
+          />
+          <UButton
+            label="Liberar para reintentar"
+            icon="i-lucide-unlock"
+            color="warning"
+            variant="subtle"
+            class="min-h-11"
+            :disabled="isReconcilingInvoice"
+            @click="runInvoiceReconciliation('reset_unbilled')"
           />
         </div>
       </div>

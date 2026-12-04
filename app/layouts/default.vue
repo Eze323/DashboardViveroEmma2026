@@ -2,95 +2,111 @@
 import type { NavigationMenuItem } from '@nuxt/ui'
 
 const open = ref(false)
+const { isAdmin, isManagerOrAdmin } = useAuthSession()
 
-const mainLinks: NavigationMenuItem[] = [{
-  label: 'Resumen',
-  icon: 'i-lucide-house',
-  to: '/'
-}, {
-  label: 'Ventas',
-  icon: 'i-lucide-shopping-bag',
-  to: '/admin/ventas'
-}, {
-  label: 'Productos',
-  icon: 'i-lucide-flower-2',
-  to: '/admin/productos'
-}, {
-  label: 'Clientes',
-  icon: 'i-lucide-users',
-  to: '/admin/clientes'
-}, {
-  label: 'Facturas',
-  icon: 'i-lucide-receipt-text',
-  to: '/admin/facturas'
-}]
+const mainLinks = computed<NavigationMenuItem[]>(() => [
+  ...(isAdmin.value
+    ? [{
+        label: 'Resumen',
+        icon: 'i-lucide-house',
+        to: '/'
+      }]
+    : []),
+  {
+    label: 'Ventas',
+    icon: 'i-lucide-shopping-bag',
+    to: '/admin/ventas'
+  },
+  {
+    label: 'Productos',
+    icon: 'i-lucide-flower-2',
+    to: '/admin/productos'
+  },
+  {
+    label: 'Clientes',
+    icon: 'i-lucide-users',
+    to: '/admin/clientes'
+  },
+  {
+    label: 'Facturas',
+    icon: 'i-lucide-receipt-text',
+    to: '/admin/facturas'
+  }
+])
 
-const managementLinks: NavigationMenuItem[] = [{
-  label: 'Categorías',
-  icon: 'i-lucide-folders',
-  to: '/admin/categorias'
-}, {
-  label: 'Ingreso de reposiciones',
-  icon: 'i-lucide-package-plus',
-  to: '/dashboard/inventory/replenish'
-}, {
-  label: 'Proveedores',
-  icon: 'i-lucide-truck',
-  to: '/admin/proveedores'
-}, {
-  label: 'Compras',
-  icon: 'i-lucide-package-plus',
-  to: '/admin/compras'
-}, {
-  label: 'Precios por maceta',
-  icon: 'i-lucide-ruler',
-  to: '/admin/precios-maceta'
-}, {
-  label: 'Precios de proveedores',
-  icon: 'i-lucide-tags',
-  to: '/admin/precios-proveedor'
-}, {
-  label: 'Vendedores',
-  icon: 'i-lucide-contact-round',
-  to: '/admin/vendedores'
-}, {
-  label: 'Ubicaciones',
-  icon: 'i-lucide-map-pin',
-  to: '/admin/ubicaciones'
-}, {
-  label: 'Zonas',
-  icon: 'i-lucide-map',
-  to: '/admin/zonas'
-}, {
-  label: 'Premios',
-  icon: 'i-lucide-gift',
-  to: '/admin/premios'
-}, {
-  label: 'Embalaje',
-  icon: 'i-lucide-package',
-  to: '/admin/embalaje'
-}]
+const managementLinks = computed<NavigationMenuItem[]>(() => {
+  if (!isManagerOrAdmin.value) {
+    return [{
+      label: 'Vendedores',
+      icon: 'i-lucide-contact-round',
+      to: '/admin/vendedores'
+    }]
+  }
 
-const settingsLinks: NavigationMenuItem[] = [{
-  label: 'Usuarios y accesos',
-  icon: 'i-lucide-shield-check',
-  to: '/admin/accesos'
-}, {
-  label: 'Configuración',
-  icon: 'i-lucide-settings-2',
-  to: '/admin/configuracion'
-}]
+  return [{
+    label: 'Categorías',
+    icon: 'i-lucide-folders',
+    to: '/admin/categorias'
+  }, {
+    label: 'Ingreso de reposiciones',
+    icon: 'i-lucide-package-plus',
+    to: '/dashboard/inventory/replenish'
+  }, {
+    label: 'Proveedores',
+    icon: 'i-lucide-truck',
+    to: '/admin/proveedores'
+  }, {
+    label: 'Compras',
+    icon: 'i-lucide-package-check',
+    to: '/admin/compras'
+  }, {
+    label: 'Precios por maceta',
+    icon: 'i-lucide-ruler',
+    to: '/admin/precios-maceta'
+  }, {
+    label: 'Precios de proveedores',
+    icon: 'i-lucide-tags',
+    to: '/admin/precios-proveedor'
+  }, {
+    label: 'Vendedores',
+    icon: 'i-lucide-contact-round',
+    to: '/admin/vendedores'
+  }, {
+    label: 'Ubicaciones',
+    icon: 'i-lucide-map-pin',
+    to: '/admin/ubicaciones'
+  }, {
+    label: 'Zonas',
+    icon: 'i-lucide-map',
+    to: '/admin/zonas'
+  }]
+})
 
-const searchLinks = [...mainLinks, ...managementLinks, ...settingsLinks].map(item => ({
+const settingsLinks = computed<NavigationMenuItem[]>(() => [
+  ...(isAdmin.value
+    ? [{
+        label: 'Usuarios y accesos',
+        icon: 'i-lucide-shield-check',
+        to: '/admin/accesos'
+      }]
+    : []),
+  {
+    label: 'Mi cuenta',
+    icon: 'i-lucide-user-cog',
+    to: '/settings'
+  }
+])
+
+const searchLinks = computed(() => [...mainLinks.value, ...managementLinks.value, ...settingsLinks.value].map(item => ({
   label: item.label,
   icon: item.icon,
   to: item.to
-}))
+})))
 
 const groups = computed(() => [{
   label: 'Secciones',
   id: 'sections',
-  items: searchLinks
+  items: searchLinks.value
 }])
 </script>
 
@@ -153,5 +169,6 @@ const groups = computed(() => [{
     <slot />
 
     <NotificationsSlideover />
+    <ManagementPausedSaleBar />
   </UDashboardGroup>
 </template>

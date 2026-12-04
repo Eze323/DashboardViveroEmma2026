@@ -18,16 +18,21 @@ import {
   zones
 } from '../../../../src/db/schema'
 import { useDrizzle } from '../../../utils/drizzle'
-import { requireRole } from '../../../utils/auth'
+import { requireSectionAccess } from '../../../utils/auth'
 import { logAuditEvent } from '../../../utils/audit'
 import { isUniqueConstraintError, managementSections, parsePositiveId } from '../../../utils/management'
 import { invalidateManagementCategoriesCache } from '../../../utils/management-cache'
 import { priceSaleLines } from '../../../utils/sale-pricing'
 import { notDeleted } from '../../../utils/soft-delete'
 import { applyStockDelta } from '../../../utils/stock-movements'
+import { isValidHttpsImageUrl } from '../../../utils/image-url'
 
 const idField = z.coerce.number().int().positive().safe()
 const priceField = z.coerce.number().finite().min(0).max(99999999.99)
+const optionalHttpsUrl = z.union([
+  z.string().trim().max(255).refine(isValidHttpsImageUrl, 'Ingresa una URL HTTPS válida para la imagen.'),
+  z.literal('')
+])
 const productInput = z.object({
   nombre: z.string().trim().min(1).max(255),
   categoryId: idField,
@@ -36,7 +41,7 @@ const productInput = z.object({
   precio: priceField,
   stock: z.coerce.number().int().min(0).max(100000000),
   potSize: z.string().trim().max(50).optional(),
-  imageUrl: z.string().trim().max(255).optional(),
+  imageUrl: optionalHttpsUrl,
   estado: z.enum(['Publicado', 'Borrador'])
 }).partial()
 const customerInput = z.object({
@@ -133,7 +138,7 @@ export default defineEventHandler(async (event) => {
   if (!managementSections.includes(section as typeof managementSections[number])) {
     throw createError({ statusCode: 404, statusMessage: 'La sección solicitada no existe.' })
   }
-  if (section === 'accesos') requireRole(event, 'admin')
+  requireSectionAccess(event, section, 'write')
   const routeId = getRouterParam(event, 'id')
   const id = section === 'zonas' ? 0 : parsePositiveId(routeId)
   const body: unknown = await readBody(event)
@@ -247,11 +252,13 @@ export default defineEventHandler(async (event) => {
           }
         }
 
+        const shouldRotateSession = Boolean(input.password) || (input.rol !== undefined && input.rol !== current.role)
         const values = {
           ...(input.nombre !== undefined ? { name: input.nombre } : {}),
           ...(input.email !== undefined ? { email: input.email.toLowerCase() } : {}),
           ...(input.rol !== undefined ? { role: input.rol } : {}),
-          ...(input.password ? { password: await hash(input.password, 12) } : {})
+          ...(input.password ? { password: await hash(input.password, 12) } : {}),
+          ...(shouldRotateSession ? { tokenVersion: sql`${users.tokenVersion} + 1` } : {})
         }
         const [updated] = await db.update(users).set(values)
           .where(and(eq(users.id, id), notDeleted(users)))
@@ -297,7 +304,7 @@ export default defineEventHandler(async (event) => {
       case 'compras': {
         const input = purchaseInput.parse(body)
         await db.transaction(async (tx) => {
-          const [old] = await tx.select().from(purchases).where(and(eq(purchases.id, id), notDeleted(purchases))).limit(1)
+          const [old] = await tx.select().from(purchases).where(and(eq(purchases.id, id), notDeleted(purchases))).for('update')
           const oldPurchase = requireRow(old, 'encontrar la compra')
           const nextProductId = input.productoId ?? oldPurchase.productId
           const nextSupplierId = input.proveedorId ?? oldPurchase.supplierId
@@ -380,7 +387,7 @@ export default defineEventHandler(async (event) => {
       case 'ventas': {
         const input = saleInput.parse(body)
         const change = await db.transaction(async (tx) => {
-          const [old] = await tx.select().from(sales).where(and(eq(sales.id, id), notDeleted(sales))).limit(1)
+          const [old] = await tx.select().from(sales).where(and(eq(sales.id, id), notDeleted(sales))).for('update')
           const oldSale = requireRow(old, 'encontrar la venta')
           if (oldSale.status === 'Cancelada' || oldSale.status === 'Anulada') {
             throw createError({ statusCode: 409, statusMessage: 'Una venta cancelada o anulada no se puede editar.' })
@@ -411,11 +418,23 @@ export default defineEventHandler(async (event) => {
               }))
           const nextCustomerId = input.clienteId === undefined ? oldSale.customerId : input.clienteId
           let nextCustomer = input.cliente ?? oldSale.customer
+          let nextCustomerTaxId: string | null = input.clienteId === undefined ? oldSale.docNumber : null
+          let nextCustomerIvaCondition: string | null = input.clienteId === undefined ? oldSale.customerIvaCondition : null
+          let nextCustomerFiscalAddress: string | null = input.clienteId === undefined ? oldSale.customerFiscalAddress : null
           if (nextCustomerId !== null) {
-            const [customer] = await tx.select({ id: customers.id, name: customers.name }).from(customers)
+            const [customer] = await tx.select({
+              id: customers.id,
+              name: customers.name,
+              taxId: customers.taxId,
+              ivaCondition: customers.ivaCondition,
+              fiscalAddress: customers.fiscalAddress
+            }).from(customers)
               .where(and(eq(customers.id, nextCustomerId), notDeleted(customers))).limit(1)
             if (!customer) throw createError({ statusCode: 400, statusMessage: 'El cliente no existe o está eliminado.' })
             nextCustomer = customer.name
+            nextCustomerTaxId = customer.taxId
+            nextCustomerIvaCondition = customer.ivaCondition
+            nextCustomerFiscalAddress = customer.fiscalAddress
           }
 
           const totalsByItems = (items: typeof nextItems) => {
@@ -455,6 +474,9 @@ export default defineEventHandler(async (event) => {
           const [updatedSale] = await tx.update(sales).set({
             customerId: nextCustomerId,
             customer: nextCustomer,
+            docNumber: nextCustomerTaxId,
+            customerIvaCondition: nextCustomerIvaCondition,
+            customerFiscalAddress: nextCustomerFiscalAddress,
             seller: input.vendedor ?? oldSale.seller,
             date: input.fecha ?? oldSale.date,
             status: nextStatus,

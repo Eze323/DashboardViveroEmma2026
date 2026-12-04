@@ -33,7 +33,7 @@ export default defineEventHandler(async (event) => {
     await assertLoginAllowed(event, body.email)
     user = await verifyCredentials(event, body.email, body.password)
     if (!user) {
-      await recordLoginFailure(body.email)
+      await recordLoginFailure(event, body.email)
       throw createError({
         statusCode: 401,
         statusMessage: 'Correo o contraseña incorrectos.'

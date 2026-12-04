@@ -3,16 +3,29 @@ definePageMeta({
   layout: false
 })
 
+interface HttpErrorLike {
+  statusCode?: number
+  data?: {
+    statusMessage?: string
+    message?: string
+  }
+  statusMessage?: string
+}
+
+const route = useRoute()
+const { refreshSession } = useAuthSession()
+
 const credentials = reactive({
   email: '',
   password: ''
 })
 const isSubmitting = ref(false)
 const errorMessage = ref('')
+const sessionExpired = computed(() => route.query.expired === '1')
 
 function getErrorMessage(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'statusCode' in error) {
-    const err = error as { statusCode?: number; data?: { statusMessage?: string; message?: string }; statusMessage?: string }
+    const err = error as HttpErrorLike
     if (err.statusCode === 401) return 'El correo o la contraseña no son correctos.'
     if (err.statusCode === 403) return 'Tu cuenta no tiene permisos para acceder a este panel.'
     if (err.statusCode === 429) return 'Se alcanzó el límite de intentos. Espera 15 minutos antes de volver a intentar.'
@@ -31,7 +44,8 @@ async function login() {
       method: 'POST',
       body: credentials
     })
-    await navigateTo('/')
+    const { user } = await refreshSession(true)
+    await navigateTo(user?.role === 'admin' ? '/' : '/admin/ventas')
   } catch (error) {
     errorMessage.value = getErrorMessage(error)
   } finally {
@@ -52,6 +66,16 @@ async function login() {
           Inicia sesión para acceder al panel de gestión.
         </p>
       </div>
+
+      <UAlert
+        v-if="sessionExpired"
+        color="warning"
+        variant="subtle"
+        icon="i-lucide-clock"
+        title="Sesión finalizada"
+        description="Tu sesión expiró. Vuelve a iniciar sesión; si tenías un borrador de venta en curso, se conservará en esta pestaña."
+        class="mb-4"
+      />
 
       <form class="space-y-4" @submit.prevent="login">
         <UFormField label="Correo electrónico" name="email" required>

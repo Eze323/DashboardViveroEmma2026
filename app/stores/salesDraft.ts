@@ -12,6 +12,9 @@ export interface SaleDraftCustomer {
   nombre: string
   email: string
   telefono: string
+  taxId?: string
+  ivaCondition?: string
+  fiscalAddress?: string
 }
 
 export interface SaleDraft {
@@ -20,6 +23,7 @@ export interface SaleDraft {
   date: string
   seller: string
   status: 'Completada' | 'Pendiente'
+  requestInvoice: boolean
   lines: SaleDraftLine[]
 }
 
@@ -69,18 +73,34 @@ function emptyDraft(): SaleDraft {
     date: today(),
     seller: '',
     status: 'Completada',
+    requestInvoice: false,
     lines: []
   }
 }
 
 function copyDraft(draft: SaleDraft): SaleDraft {
-  return { ...draft, lines: draft.lines.map(line => ({ ...line })) }
+  return {
+    ...draft,
+    ...(draft.newCustomer ? { newCustomer: { ...draft.newCustomer } } : {}),
+    lines: draft.lines.map(line => ({ ...line }))
+  }
+}
+
+function hasMeaningfulDraft(draft: SaleDraft): boolean {
+  return draft.lines.length > 0
+    || Boolean(draft.newCustomer)
+    || (Boolean(draft.customerId) && draft.customerId !== 'consumer-final')
 }
 
 export const useSalesDraftStore = defineStore('sales-draft', () => {
   const draft = ref<SaleDraft>(emptyDraft())
   const savedNewDraft = ref<SaleDraft>(emptyDraft())
+  const pausedEditDraft = ref<SaleDraft | null>(null)
+  const isPaused = ref(false)
+  const isComposerOpen = ref(false)
+  const resumeNonce = ref(0)
   const editingExistingSale = ref(false)
+  const editingSaleId = ref<string | null>(null)
   const existingSaleQuantities = ref<Record<string, number>>({})
   const existingSaleInventoryApplied = ref(false)
   const searchResults = ref<SaleCatalogProduct[]>([])
@@ -95,6 +115,19 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
     const variant = variantFor(line.productId, line.size)
     return total + (variant?.price ?? 0) * line.quantity
   }, 0))
+  const pausedDraftSource = computed<SaleDraft>(() => {
+    if (editingExistingSale.value && pausedEditDraft.value) return pausedEditDraft.value
+    return savedNewDraft.value
+  })
+  const pausedItemCount = computed(() => pausedDraftSource.value.lines.reduce((total, line) => total + line.quantity, 0))
+  const pausedSubtotal = computed(() => pausedDraftSource.value.lines.reduce((total, line) => {
+    const variant = variantFor(line.productId, line.size)
+    return total + (variant?.price ?? 0) * line.quantity
+  }, 0))
+  const hasPausedDraft = computed(() => {
+    if (!isPaused.value) return false
+    return editingExistingSale.value || hasMeaningfulDraft(savedNewDraft.value)
+  })
   const hasUnpricedLines = computed(() => draft.value.lines.some((line) => {
     const variants = variantCache.value[line.productId]?.data.variants
     return !variants?.some(variant => variant.size === line.size)
@@ -165,6 +198,12 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
     }
   }
 
+  async function hydratePausedSummary(): Promise<void> {
+    const productIds = [...new Set(pausedDraftSource.value.lines.map(line => line.productId))]
+    if (!productIds.length) return
+    await Promise.allSettled(productIds.map(id => loadProduct(id, false)))
+  }
+
   function resetSearch(): void {
     latestSearch += 1
     searchResults.value = []
@@ -225,7 +264,10 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
 
   function startNewDraft(): void {
     resetSearch()
+    isPaused.value = false
     editingExistingSale.value = false
+    editingSaleId.value = null
+    pausedEditDraft.value = null
     existingSaleQuantities.value = {}
     existingSaleInventoryApplied.value = false
     const restoredDraft = copyDraft(savedNewDraft.value)
@@ -234,6 +276,7 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
   }
 
   function startEditDraft(data: {
+    saleId?: string
     customerId: string
     date: string
     seller: string
@@ -242,7 +285,10 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
     items: Array<{ productId: string, size: string, quantity: number }>
   }): void {
     resetSearch()
+    isPaused.value = false
     editingExistingSale.value = true
+    editingSaleId.value = data.saleId ?? null
+    pausedEditDraft.value = null
     existingSaleInventoryApplied.value = data.inventoryApplied
     existingSaleQuantities.value = data.items.reduce<Record<string, number>>((totals, item) => {
       totals[item.productId] = (totals[item.productId] ?? 0) + item.quantity
@@ -253,6 +299,7 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
       date: data.date,
       seller: data.seller,
       status: data.status,
+      requestInvoice: false,
       lines: data.items.map(item => ({
         id: crypto.randomUUID(),
         productId: item.productId,
@@ -262,9 +309,39 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
     }
   }
 
+  function pauseDraft(saleId?: string | null): void {
+    if (editingExistingSale.value) {
+      editingSaleId.value = saleId ?? editingSaleId.value
+      pausedEditDraft.value = copyDraft(draft.value)
+      isPaused.value = true
+      return
+    }
+    savedNewDraft.value = copyDraft(draft.value)
+    isPaused.value = hasMeaningfulDraft(savedNewDraft.value)
+  }
+
+  function resumePausedDraft(): void {
+    resetSearch()
+    isPaused.value = false
+    if (editingExistingSale.value && pausedEditDraft.value) {
+      draft.value = copyDraft(pausedEditDraft.value)
+      return
+    }
+    const restoredDraft = copyDraft(savedNewDraft.value)
+    if (!restoredDraft.customerId) restoredDraft.customerId = 'consumer-final'
+    draft.value = restoredDraft
+  }
+
+  function requestResume(): void {
+    resumeNonce.value += 1
+  }
+
   function clearDraft(): void {
     resetSearch()
+    isPaused.value = false
     editingExistingSale.value = false
+    editingSaleId.value = null
+    pausedEditDraft.value = null
     existingSaleQuantities.value = {}
     existingSaleInventoryApplied.value = false
     draft.value = emptyDraft()
@@ -272,6 +349,9 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
   }
 
   function cancelEditDraft(): void {
+    isPaused.value = false
+    pausedEditDraft.value = null
+    editingSaleId.value = null
     if (!editingExistingSale.value) return
     editingExistingSale.value = false
     existingSaleQuantities.value = {}
@@ -298,6 +378,8 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
   watch(draft, (value) => {
     if (!editingExistingSale.value && JSON.stringify(savedNewDraft.value) !== JSON.stringify(value)) {
       savedNewDraft.value = copyDraft(value)
+    } else if (editingExistingSale.value && isPaused.value) {
+      pausedEditDraft.value = copyDraft(value)
     }
   }, { deep: true })
   watch(savedNewDraft, (value) => {
@@ -330,17 +412,28 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
   return {
     draft,
     savedNewDraft,
+    pausedEditDraft,
+    isPaused,
+    isComposerOpen,
+    resumeNonce,
+    editingSaleId,
+    existingSaleQuantities,
+    existingSaleInventoryApplied,
     searchResults,
     searchLoading,
     searchError,
     itemCount,
     subtotal,
+    pausedItemCount,
+    pausedSubtotal,
+    hasPausedDraft,
     hasUnpricedLines,
     hasStockIssues,
     editingExistingSale,
     searchProducts,
     loadProduct,
     hydrateDraft,
+    hydratePausedSummary,
     resetSearch,
     addProduct,
     availableStock,
@@ -349,6 +442,9 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
     removeLine,
     startNewDraft,
     startEditDraft,
+    pauseDraft,
+    resumePausedDraft,
+    requestResume,
     clearDraft,
     cancelEditDraft,
     clearLines,
@@ -360,6 +456,14 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
 }, {
   persist: {
     storage: piniaPluginPersistedstate.sessionStorage(),
-    pick: ['savedNewDraft']
+    pick: [
+      'savedNewDraft',
+      'pausedEditDraft',
+      'isPaused',
+      'editingExistingSale',
+      'editingSaleId',
+      'existingSaleQuantities',
+      'existingSaleInventoryApplied'
+    ]
   }
 })

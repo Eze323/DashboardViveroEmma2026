@@ -14,7 +14,7 @@ import {
   zones
 } from '../../../../../src/db/schema'
 import { useDrizzle } from '../../../../utils/drizzle'
-import { requireRole } from '../../../../utils/auth'
+import { requireSectionAccess } from '../../../../utils/auth'
 import { logAuditEvent } from '../../../../utils/audit'
 import { managementSections, parsePositiveId } from '../../../../utils/management'
 import { invalidateManagementCategoriesCache } from '../../../../utils/management-cache'
@@ -26,7 +26,7 @@ export default defineEventHandler(async (event) => {
   if (!managementSections.includes(section as typeof managementSections[number])) {
     throw createError({ statusCode: 404, statusMessage: 'La sección solicitada no existe.' })
   }
-  if (section === 'accesos' || section === 'productos') requireRole(event, 'admin')
+  requireSectionAccess(event, section, 'restore')
   const routeId = getRouterParam(event, 'id')
   const id = section === 'zonas' ? 0 : parsePositiveId(routeId)
   const db = useDrizzle()
@@ -64,12 +64,12 @@ export default defineEventHandler(async (event) => {
       case 'compras':
         return await db.transaction(async (tx) => {
           const [purchase] = await tx.select().from(purchases)
-            .where(and(eq(purchases.id, id), isDeleted(purchases))).limit(1)
+            .where(and(eq(purchases.id, id), isDeleted(purchases))).for('update')
           if (!purchase) return false
 
           const [product] = await tx.select({ id: products.id }).from(products)
-            .where(eq(products.id, purchase.productId)).limit(1)
-          if (!product) throw createError({ statusCode: 409, statusMessage: 'No se puede restaurar la compra porque el producto ya no existe.' })
+            .where(and(eq(products.id, purchase.productId), notDeleted(products))).limit(1)
+          if (!product) throw createError({ statusCode: 409, statusMessage: 'No se puede restaurar la compra porque el producto está eliminado o no existe.' })
 
           await applyStockDelta(tx, purchase.productId, purchase.quantity, 'REBOOT_IN')
 
@@ -83,14 +83,19 @@ export default defineEventHandler(async (event) => {
       case 'ventas':
         return await db.transaction(async (tx) => {
           const [sale] = await tx.select().from(sales)
-            .where(and(eq(sales.id, id), isDeleted(sales))).limit(1)
+            .where(and(eq(sales.id, id), isDeleted(sales))).for('update')
           if (!sale) return false
 
           const items = await tx.select({ productId: saleItems.productId, quantity: saleItems.quantity })
             .from(saleItems).where(eq(saleItems.saleId, id))
 
-          // Verificar stock suficiente antes de reactivar la venta
+          // Verificar que los productos existan y tengan stock suficiente antes de reactivar la venta
           for (const item of items) {
+            const [product] = await tx.select({ id: products.id }).from(products)
+              .where(and(eq(products.id, item.productId), notDeleted(products))).limit(1)
+            if (!product) {
+              throw createError({ statusCode: 409, statusMessage: 'No se puede restaurar la venta porque uno de sus productos fue eliminado.' })
+            }
             await applyStockDelta(tx, item.productId, -item.quantity, 'SALE')
           }
 

@@ -1,8 +1,10 @@
 import { and, asc, isNull } from 'drizzle-orm'
+import { setResponseHeader } from 'h3'
 import { categories } from '../../src/db/schema'
 import { useDrizzle } from '../utils/drizzle'
 
-export default defineCachedEventHandler(async () => {
+export default defineEventHandler(async (event) => {
+  setResponseHeader(event, 'Cache-Control', 'no-store')
   const rows = await useDrizzle().select({
     id: categories.id,
     name: categories.name
@@ -13,8 +15,4 @@ export default defineCachedEventHandler(async () => {
   return {
     data: rows.map(row => ({ id: String(row.id), nombre: row.name }))
   }
-}, {
-  name: 'categories',
-  maxAge: 300,
-  swr: true
 })

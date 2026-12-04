@@ -7,8 +7,9 @@ const _useDashboard = () => {
 
   defineShortcuts({
     'g-h': () => router.push('/'),
-    'g-i': () => router.push('/inbox'),
-    'g-c': () => router.push('/customers'),
+    'g-v': () => router.push('/admin/ventas'),
+    'g-p': () => router.push('/admin/productos'),
+    'g-c': () => router.push('/admin/clientes'),
     'g-s': () => router.push('/settings'),
     'n': () => isNotificationsSlideoverOpen.value = !isNotificationsSlideoverOpen.value
   })

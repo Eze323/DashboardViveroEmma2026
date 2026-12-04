@@ -4,16 +4,21 @@ import { z } from 'zod'
 import { hash } from 'bcryptjs'
 import { categories, customers, locations, plantPotPrices, products, purchases, saleItems, sales, stockMovements, supplierPrices, suppliers, users, zones } from '../../../src/db/schema'
 import { useDrizzle } from '../../utils/drizzle'
-import { requireRole } from '../../utils/auth'
+import { requireSectionAccess } from '../../utils/auth'
 import { logAuditEvent } from '../../utils/audit'
 import { isUniqueConstraintError, managementSections } from '../../utils/management'
 import { invalidateManagementCategoriesCache } from '../../utils/management-cache'
 import { priceSaleLines } from '../../utils/sale-pricing'
 import { applyStockDelta } from '../../utils/stock-movements'
+import { isValidHttpsImageUrl } from '../../utils/image-url'
 
 const positiveId = z.coerce.number().int().positive().safe()
 const money = z.coerce.number().finite().min(0).max(99999999.99)
 const optionalText = z.string().trim().max(500).optional().nullable()
+const optionalHttpsUrl = z.union([
+  z.string().trim().max(255).refine(isValidHttpsImageUrl, 'Ingresa una URL HTTPS válida para la imagen.'),
+  z.literal('')
+]).optional().nullable()
 const productInput = z.object({
   nombre: z.string().trim().min(1).max(255),
   categoryId: positiveId,
@@ -22,7 +27,7 @@ const productInput = z.object({
   precio: money,
   stock: z.coerce.number().int().min(0).max(100000000),
   potSize: z.string().trim().max(50).optional().nullable(),
-  imageUrl: z.string().trim().max(255).optional().nullable(),
+  imageUrl: optionalHttpsUrl,
   estado: z.enum(['Publicado', 'Borrador']).default('Publicado')
 })
 const customerInput = z.object({
@@ -82,7 +87,10 @@ const saleInput = z.object({
   clienteNuevo: z.object({
     nombre: z.string().trim().min(1).max(255),
     email: z.union([z.string().trim().email().max(255), z.literal('')]).optional(),
-    telefono: z.string().trim().max(20).optional()
+    telefono: z.string().trim().max(20).optional(),
+    taxId: z.string().trim().max(20).optional(),
+    ivaCondition: z.string().trim().max(50).optional(),
+    fiscalAddress: z.string().trim().max(500).optional()
   }).optional(),
   vendedor: z.string().trim().min(1).max(255).default('Panel de gestión'),
   fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -113,7 +121,7 @@ export default defineEventHandler(async (event) => {
   if (!managementSections.includes(section as typeof managementSections[number])) {
     throw createError({ statusCode: 404, statusMessage: 'La sección solicitada no existe.' })
   }
-  if (section === 'accesos') requireRole(event, 'admin')
+  const actor = requireSectionAccess(event, section, 'write')
   const body: unknown = await readBody(event)
   const db = useDrizzle()
 
@@ -210,8 +218,6 @@ export default defineEventHandler(async (event) => {
       }
 
       case 'categorias': {
-        requireRole(event, 'admin')
-        requireRole(event, 'admin')
         const input = z.object({
           nombre: z.string().trim().min(1).max(50),
           descripcion: z.string().trim().max(500).optional()
@@ -227,7 +233,6 @@ export default defineEventHandler(async (event) => {
 
       case 'ventas': {
         const input = saleInput.parse(body)
-        const actor = requireRole(event, 'admin', 'encargado', 'vendedor')
         const totalsByProduct = new Map<number, number>()
         for (const item of input.items) {
           totalsByProduct.set(item.productoId, (totalsByProduct.get(item.productoId) ?? 0) + item.cantidad)
@@ -236,13 +241,19 @@ export default defineEventHandler(async (event) => {
         const sale = await db.transaction(async (tx) => {
           let customerId = input.clienteId ?? null
           let customerName = input.cliente
+          let customerTaxId: string | null = null
+          let customerIvaCondition: string | null = null
+          let customerFiscalAddress: string | null = null
           let createdCustomer: { id: number, name: string } | null = null
           if (input.clienteNuevo) {
             const normalizedName = input.clienteNuevo.nombre.trim()
             await tx.execute(sql`select pg_advisory_xact_lock(hashtext(lower(${normalizedName})))`)
             const [existingCustomer] = await tx.select({
               id: customers.id,
-              name: customers.name
+              name: customers.name,
+              taxId: customers.taxId,
+              ivaCondition: customers.ivaCondition,
+              fiscalAddress: customers.fiscalAddress
             }).from(customers)
               .where(sql`lower(btrim(${customers.name})) = lower(${normalizedName}) and ${customers.deletedAt} is null and ${customers.archivedAt} is null`)
               .limit(1)
@@ -250,21 +261,36 @@ export default defineEventHandler(async (event) => {
             if (existingCustomer) {
               customerId = Number(existingCustomer.id)
               customerName = existingCustomer.name
+              customerTaxId = existingCustomer.taxId || input.clienteNuevo.taxId || null
+              customerIvaCondition = existingCustomer.ivaCondition || input.clienteNuevo.ivaCondition || null
+              customerFiscalAddress = existingCustomer.fiscalAddress || input.clienteNuevo.fiscalAddress || null
             } else {
               const insertedCustomer = requireRow((await tx.insert(customers).values({
                 name: normalizedName,
                 email: input.clienteNuevo.email || null,
-                phone: input.clienteNuevo.telefono || null
+                phone: input.clienteNuevo.telefono || null,
+                taxId: input.clienteNuevo.taxId || null,
+                ivaCondition: input.clienteNuevo.ivaCondition || null,
+                fiscalAddress: input.clienteNuevo.fiscalAddress || null
               }).returning({ id: customers.id, name: customers.name }))[0], 'crear el cliente de la venta')
               customerId = Number(insertedCustomer.id)
               customerName = insertedCustomer.name
               createdCustomer = { id: customerId, name: customerName }
             }
           } else if (customerId !== null) {
-            const [customer] = await tx.select({ id: customers.id, name: customers.name }).from(customers)
+            const [customer] = await tx.select({
+              id: customers.id,
+              name: customers.name,
+              taxId: customers.taxId,
+              ivaCondition: customers.ivaCondition,
+              fiscalAddress: customers.fiscalAddress
+            }).from(customers)
               .where(sql`${customers.id} = ${customerId} and ${customers.deletedAt} is null and ${customers.archivedAt} is null`).limit(1)
             if (!customer) throw createError({ statusCode: 400, statusMessage: 'El cliente no existe o está eliminado.' })
             customerName = customer.name
+            customerTaxId = customer.taxId
+            customerIvaCondition = customer.ivaCondition
+            customerFiscalAddress = customer.fiscalAddress
           }
 
           const now = new Date()
@@ -313,7 +339,9 @@ export default defineEventHandler(async (event) => {
             totalPrice: total.toFixed(2),
             invoiceType: 99,
             pointOfSale: 1,
-            customerIvaCondition: 'Consumidor Final',
+            customerFiscalAddress,
+            customerIvaCondition,
+            docNumber: customerTaxId,
             docType: 99,
             netAmount: total.toFixed(2),
             vatAmount: '0.00',

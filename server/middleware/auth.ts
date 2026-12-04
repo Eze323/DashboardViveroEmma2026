@@ -1,11 +1,16 @@
 import { getRequestURL, sendRedirect } from 'h3'
-import { canAccessPanel, getAuthSession } from '../utils/auth'
+import { assertSameOriginMutation, canAccessPanel, getAuthSession } from '../utils/auth'
 
 export default defineEventHandler(async (event) => {
   const pathname = getRequestURL(event).pathname
 
   if (pathname.startsWith('/api/')) {
-    if (pathname.startsWith('/api/auth/') || event.method === 'OPTIONS') return
+    if (event.method === 'OPTIONS') return
+    assertSameOriginMutation(event)
+
+    if (pathname === '/api/health' || pathname.startsWith('/api/auth/login') || pathname.startsWith('/api/auth/logout') || pathname.startsWith('/api/auth/session')) {
+      return
+    }
 
     const session = await getAuthSession(event)
     if (!session) {

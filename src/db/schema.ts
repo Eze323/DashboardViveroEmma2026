@@ -87,6 +87,8 @@ export const sales = pgTable('sales', {
   invoiceType: integer('invoice_type'),
   pointOfSale: integer('point_of_sale'),
   invoiceNumber: bigint('invoice_number', { mode: 'number' }),
+  invoiceDate: date('invoice_date'),
+  customerFiscalAddress: text('customer_fiscal_address'),
   customerIvaCondition: varchar('customer_iva_condition', { length: 50 }),
   docType: integer('doc_type'),
   docNumber: varchar('doc_number', { length: 20 }),
@@ -94,7 +96,7 @@ export const sales = pgTable('sales', {
   vatAmount: decimal('vat_amount', { precision: 12, scale: 2 }),
   cae: varchar('cae', { length: 20 }),
   caeExpiration: date('cae_expiration'),
-  billingStatus: varchar('billing_status', { length: 20 }),
+  billingStatus: varchar('billing_status', { length: 20 }).notNull().default('unbilled'),
   inventoryAppliedAt: timestamp('inventory_applied_at'),
   createdAt: timestamp('created_at'),
   updatedAt: timestamp('updated_at'),
@@ -107,6 +109,8 @@ export const saleItems = pgTable('sale_items', {
   productId: bigint('product_id', { mode: 'number' }).notNull(),
   quantity: integer('quantity').notNull(),
   unitPrice: decimal('unit_price', { precision: 10, scale: 2 }).notNull(),
+  invoiceNetAmount: decimal('invoice_net_amount', { precision: 12, scale: 2 }),
+  invoiceVatAmount: decimal('invoice_vat_amount', { precision: 12, scale: 2 }),
   potSize: varchar('pot_size', { length: 50 }),
   archivedAt: timestamp('archived_at'),
   deletedAt: timestamp('deleted_at', { mode: 'date' })
@@ -184,6 +188,7 @@ export const users = pgTable('users', {
   email: varchar('email', { length: 255 }).notNull(),
   password: varchar('password', { length: 255 }).notNull(),
   role: roleEnum('role'),
+  tokenVersion: integer('token_version').notNull().default(1),
   createdAt: timestamp('created_at'),
   deletedAt: timestamp('deleted_at', { mode: 'date' })
 })

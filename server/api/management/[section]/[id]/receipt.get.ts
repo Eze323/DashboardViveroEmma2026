@@ -27,6 +27,7 @@ export default defineEventHandler(async (event) => {
     seller: sales.seller,
     total: sales.totalPrice,
     status: sales.status,
+    paymentMethod: sales.paymentMethod,
     invoiceType: sales.invoiceType,
     pointOfSale: sales.pointOfSale,
     invoiceNumber: sales.invoiceNumber,
@@ -40,8 +41,6 @@ export default defineEventHandler(async (event) => {
     billingStatus: sales.billingStatus,
     customerAddress: sql<string | null>`coalesce(${sales.customerFiscalAddress}, ${customers.fiscalAddress}, ${customers.address})`,
     customerTaxId: customers.taxId,
-    docType: sales.docType,
-    docNumber: sales.docNumber,
     customerIvaCondition: sales.customerIvaCondition
   }).from(sales).leftJoin(customers, eq(sales.customerId, customers.id))
     .where(and(eq(sales.id, id), notDeleted(sales))).limit(1)
@@ -100,6 +99,7 @@ export default defineEventHandler(async (event) => {
     seller: sale.seller,
     total: Number(sale.total),
     status: sale.status,
+    paymentMethod: sale.paymentMethod,
     invoiceType: sale.invoiceType ?? 99,
     invoiceNumber: sale.invoiceNumber === null ? '' : String(sale.invoiceNumber),
     pointOfSale: sale.pointOfSale,

@@ -46,26 +46,33 @@ export default defineEventHandler(async (event) => {
     total: sales.totalPrice,
     status: sales.status,
     cae: sales.cae,
-    billingStatus: sales.billingStatus
+    billingStatus: sales.billingStatus,
+    billingOutcomeUncertain: sales.billingOutcomeUncertain
   }).from(sales).leftJoin(customers, eq(sales.customerId, customers.id))
     .where(and(eq(sales.id, id), notDeleted(sales))).limit(1)
 
   if (!sale) {
     throw createError({ statusCode: 404, statusMessage: 'Venta no encontrada o eliminada.' })
   }
-  if (sale.cae || sale.billingStatus === 'billed') {
+  if (sale.cae || sale.billingStatus === 'issued') {
     throw createError({ statusCode: 409, statusMessage: 'Esta venta ya posee un comprobante autorizado.' })
   }
-  if (sale.billingStatus !== 'unknown') {
-    throw createError({ statusCode: 409, statusMessage: 'Solo se pueden conciliar ventas en estado incierto (unknown).' })
+  if (sale.billingStatus !== 'error' || !sale.billingOutcomeUncertain) {
+    throw createError({ statusCode: 409, statusMessage: 'Solo se pueden conciliar errores de facturación con resultado incierto.' })
   }
 
   if (body.action === 'reset_unbilled') {
     await db.transaction(async (tx) => {
       await tx.update(sales).set({
-        billingStatus: 'unbilled',
+        billingStatus: 'not_invoiced',
+        billingError: null,
+        billingOutcomeUncertain: false,
         updatedAt: new Date()
-      }).where(and(eq(sales.id, id), eq(sales.billingStatus, 'unknown')))
+      }).where(and(
+        eq(sales.id, id),
+        eq(sales.billingStatus, 'error'),
+        eq(sales.billingOutcomeUncertain, true)
+      ))
       await logAuditEvent(event, {
         action: 'INVOICE_RESET_UNBILLED',
         entity: 'sales',
@@ -77,7 +84,7 @@ export default defineEventHandler(async (event) => {
     return {
       success: true,
       reconciled: false,
-      billingStatus: 'unbilled' as const,
+      billingStatus: 'not_invoiced' as const,
       message: 'La venta quedó habilitada nuevamente para facturar.'
     }
   }
@@ -114,7 +121,8 @@ export default defineEventHandler(async (event) => {
     return {
       success: true,
       reconciled: false,
-      billingStatus: 'unknown' as const,
+      billingStatus: 'error' as const,
+      uncertain: true,
       lastVoucherNumber: 0,
       message: 'ARCA no registra comprobantes previos para ese punto de venta.'
     }
@@ -132,7 +140,8 @@ export default defineEventHandler(async (event) => {
     return {
       success: true,
       reconciled: false,
-      billingStatus: 'unknown' as const,
+      billingStatus: 'error' as const,
+      uncertain: true,
       lastVoucherNumber: lastVoucher,
       message: `El último comprobante en ARCA (${lastVoucher}) ya corresponde a la venta #${alreadyRecorded.id}. Si verificaste en ARCA que esta venta no salió, podés liberarla para reintentar.`
     }
@@ -152,7 +161,8 @@ export default defineEventHandler(async (event) => {
     return {
       success: true,
       reconciled: false,
-      billingStatus: 'unknown' as const,
+      billingStatus: 'error' as const,
+      uncertain: true,
       lastVoucherNumber: lastVoucher,
       message: `El último comprobante en ARCA (${lastVoucher}) no coincide con el importe o documento de esta venta. Verificá manualmente antes de liberar.`
     }
@@ -175,7 +185,9 @@ export default defineEventHandler(async (event) => {
       vatAmount: voucher.vatAmount.toFixed(2),
       cae,
       caeExpiration,
-      billingStatus: 'billed',
+      billingStatus: 'issued',
+      billingError: null,
+      billingOutcomeUncertain: false,
       updatedAt: new Date()
     }).where(eq(sales.id, id))
 
@@ -205,7 +217,8 @@ export default defineEventHandler(async (event) => {
   return {
     success: true,
     reconciled: true,
-    billingStatus: 'billed' as const,
+    billingStatus: 'issued' as const,
+    uncertain: false,
     invoiceNumber: lastVoucher,
     cae,
     caeExpiration,

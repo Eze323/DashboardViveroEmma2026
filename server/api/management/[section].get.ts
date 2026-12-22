@@ -121,11 +121,14 @@ export default defineEventHandler(async (event) => {
           customerId: sales.customerId,
           seller: sales.seller,
           total: sales.totalPrice,
+          paymentMethod: sales.paymentMethod,
           status: sales.status,
           invoiceType: sales.invoiceType,
           pointOfSale: sales.pointOfSale,
           invoiceNumber: sales.invoiceNumber,
           billingStatus: sales.billingStatus,
+          billingError: sales.billingError,
+          billingOutcomeUncertain: sales.billingOutcomeUncertain,
           cae: sales.cae,
           caeExpiration: sales.caeExpiration,
           inventoryAppliedAt: sales.inventoryAppliedAt,
@@ -146,15 +149,20 @@ export default defineEventHandler(async (event) => {
           clienteId: row.customerId === null ? '' : String(row.customerId),
           vendedor: row.seller,
           total: Number(row.total),
+          medioPago: row.paymentMethod,
           estado: row.status,
           tipo: invoiceTypes[row.invoiceType ?? 99] ?? 'Ticket',
           numero: row.invoiceNumber === null ? '' : String(row.invoiceNumber),
-          estadoFactura: row.billingStatus ?? 'unbilled',
+          estadoFactura: row.billingStatus,
+          detalleFactura: row.billingError ?? '',
+          facturaIncierta: row.billingOutcomeUncertain,
           cae: row.cae ?? '',
           caeVencimiento: row.caeExpiration ?? '',
           items: row.itemCount,
           editable: !row.cae
-            && row.billingStatus !== 'billed'
+            && row.billingStatus !== 'issued'
+            && row.billingStatus !== 'pending'
+            && !row.billingOutcomeUncertain
             && (row.inventoryAppliedAt !== null || row.status !== 'Completada'),
           inventoryManaged: row.inventoryAppliedAt !== null,
           archivado: row.deletedAt !== null,

@@ -40,6 +40,7 @@ interface ReceiptData {
   taxId: string
   ivaCondition: string
   seller: string
+  paymentMethod: 'cash' | 'transfer' | 'card' | 'other'
   total: number
   status: string
   invoiceType: number
@@ -112,7 +113,7 @@ const archiveSections: ViveroSection[] = [
 const dbFields: Partial<Record<ViveroSection, string[]>> = {
   'productos': ['imageUrl', 'nombre', 'categoria', 'sku', 'stock', 'precio', 'estado'],
   'clientes': ['nombre', 'email', 'telefono', 'localidad', 'compras'],
-  'ventas': ['fecha', 'cliente', 'vendedor', 'total', 'estado', 'tipo', 'numero', 'items'],
+  'ventas': ['fecha', 'cliente', 'vendedor', 'medioPago', 'total', 'estado', 'estadoFactura', 'tipo', 'numero', 'items'],
   'facturas': ['fecha', 'cliente', 'tipo', 'total', 'numero', 'estadoFactura'],
   'categorias': ['nombre', 'productos'],
   'proveedores': ['nombre'],
@@ -131,6 +132,8 @@ const displayFieldLabels: Record<string, string> = {
   numero: 'Número',
   items: 'Artículos',
   estadoFactura: 'Estado del comprobante',
+  detalleFactura: 'Detalle de facturación',
+  medioPago: 'Medio de pago',
   compras: 'Compras',
   productos: 'Productos',
   fecha: 'Fecha',
@@ -362,6 +365,24 @@ function fieldValue(field: ManagementField, value: ManagementRow[keyof Managemen
 function formatCell(field: ManagementField, value: ManagementRow[keyof ManagementRow] | undefined): string {
   if (field.format === 'currency') return currency(Number(value ?? 0))
   if (field.key === 'monitoreada') return value ? 'Sí' : 'No'
+  if (field.key === 'estadoFactura') {
+    const labels: Record<string, string> = {
+      not_invoiced: 'No facturada',
+      pending: 'Pendiente en ARCA',
+      issued: 'Emitida',
+      error: 'Error de facturación'
+    }
+    return labels[String(value ?? '')] ?? (recordValue(value) || '—')
+  }
+  if (field.key === 'medioPago') {
+    const labels: Record<string, string> = {
+      cash: 'Efectivo',
+      transfer: 'Transferencia',
+      card: 'Tarjeta',
+      other: 'Otro'
+    }
+    return labels[String(value ?? '')] ?? 'Otro'
+  }
   if (section.value === 'accesos' && field.key === 'rol') {
     const labels: Record<string, string> = {
       admin: 'Administrador',
@@ -381,7 +402,12 @@ function isSaleEditable(row: ManagementRow): boolean {
 }
 
 function canArchiveRecord(row: ManagementRow): boolean {
-  if (section.value === 'ventas') return row.estado !== 'Cancelada' && row.estado !== 'Anulada'
+  if (section.value === 'ventas') {
+    return row.estado !== 'Cancelada'
+      && row.estado !== 'Anulada'
+      && row.estadoFactura !== 'pending'
+      && row.facturaIncierta !== true
+  }
   return supportsArchive.value && !isRecordArchived(row)
 }
 
@@ -389,7 +415,7 @@ function canCompleteSale(row: ManagementRow): boolean {
   return section.value === 'ventas'
     && row.estado === 'Pendiente'
     && !row.cae
-    && row.estadoFactura !== 'billed'
+    && row.estadoFactura !== 'issued'
 }
 
 function updateProductStatus(id: string, status: string): void {
@@ -512,15 +538,26 @@ const columns = computed<TableColumn<ManagementRow>[]>(() => {
               ])
         }
         if (field.key === 'estado' || field.key === 'estadoFactura') {
-          const label = String(value ?? '—')
-          const color = ['Completada', 'Pagada', 'Emitida', 'Publicado', 'Activa'].includes(label)
+          const rawLabel = String(value ?? '—')
+          const statusLabels: Record<string, string> = {
+            not_invoiced: 'No facturada',
+            pending: 'Pendiente en ARCA',
+            issued: 'Emitida',
+            error: 'Error de facturación'
+          }
+          const label = field.key === 'estadoFactura' ? statusLabels[rawLabel] ?? rawLabel : rawLabel
+          const color = ['Completada', 'Pagada', 'Emitida', 'Publicado', 'Activa', 'issued'].includes(rawLabel)
             ? 'success'
-            : ['Pendiente', 'unbilled'].includes(label)
+            : ['Pendiente', 'not_invoiced', 'pending'].includes(rawLabel)
                 ? 'warning'
-                : ['Cancelada', 'Anulada', 'Borrador'].includes(label)
+                : ['Cancelada', 'Anulada', 'Borrador', 'error'].includes(rawLabel)
                     ? 'error'
                     : 'neutral'
-          return h(UBadge, { color, variant: 'subtle' }, () => label)
+          return h(UBadge, {
+            color,
+            variant: 'subtle',
+            title: field.key === 'estadoFactura' ? recordValue(row.original.detalleFactura) || undefined : undefined
+          }, () => label)
         }
         const fieldConfig = tableFields.value.find(item => item.key === field.key)
         return formatCell(fieldConfig ?? field, value)
@@ -572,7 +609,7 @@ const columns = computed<TableColumn<ManagementRow>[]>(() => {
               'onClick': () => shareReceipt(row.original)
             })
           : null,
-        (section.value === 'ventas' || section.value === 'facturas') && isManagerOrAdmin.value && row.original.estadoFactura === 'unknown' && !row.original.cae
+        (section.value === 'ventas' || section.value === 'facturas') && isManagerOrAdmin.value && row.original.facturaIncierta === true && !row.original.cae
           ? h(UButton, {
               'icon': 'i-lucide-refresh-cw',
               'color': 'warning',
@@ -584,6 +621,20 @@ const columns = computed<TableColumn<ManagementRow>[]>(() => {
               'loading': reconcilingInvoiceId.value === String(row.original.id),
               'disabled': Boolean(reconcilingInvoiceId.value),
               'onClick': () => openReconcileModal(row.original)
+            })
+          : null,
+        (section.value === 'ventas' || section.value === 'facturas') && isManagerOrAdmin.value && row.original.estadoFactura === 'error' && row.original.facturaIncierta !== true && !row.original.cae
+          ? h(UButton, {
+              'icon': 'i-lucide-refresh-cw',
+              'color': 'warning',
+              'variant': 'ghost',
+              'size': 'sm',
+              'class': 'min-h-10 min-w-10',
+              'aria-label': 'Reintentar emisión de factura',
+              'title': 'Reintentar factura',
+              'loading': issuingInvoiceId.value === String(row.original.id),
+              'disabled': Boolean(issuingInvoiceId.value),
+              'onClick': () => retryAfipInvoice(row.original)
             })
           : null,
         isEditable.value && !isRecordArchived(row.original) && isSaleEditable(row.original)
@@ -744,6 +795,7 @@ async function openEditModal(record: ManagementRow) {
         customerId: recordValue(record.clienteId),
         date: recordValue(record.fecha),
         seller: recordValue(record.vendedor),
+        paymentMethod: receipt.paymentMethod,
         status: recordValue(record.estado) === 'Pendiente' ? 'Pendiente' : 'Completada',
         inventoryApplied: record.inventoryManaged === true,
         items: receipt.items.map(item => ({
@@ -850,7 +902,11 @@ async function saveDatabaseRecord(): Promise<string | undefined> {
     if (salesDraftStore.hasStockIssues) throw new Error('Revisa las cantidades: el stock disponible no alcanza.')
 
     const customer = customerOptions.value.find(option => option.value === draft.customerId)
-    const payload = salesDraftStore.payload(customer?.label ?? 'Consumidor Final')
+    const salePayload = salesDraftStore.payload(customer?.label ?? 'Consumidor Final')
+    const payload = {
+      ...salePayload,
+      idempotencyKey: salesDraftStore.idempotencyKeyFor(salePayload)
+    }
     const url = editingRecord.value
       ? `/api/management/ventas/${editingRecord.value.id}`
       : '/api/management/ventas'
@@ -931,23 +987,7 @@ async function saveRecord() {
     if (section.value === 'ventas') salesDraftStore.clearDraft()
     modalOpen.value = false
     if (shouldIssueInvoice && createdSaleId) {
-      issuingInvoiceId.value = createdSaleId
-      try {
-        const invoice = await requestAfipInvoice(createdSaleId)
-        toast.add({
-          title: 'Factura autorizada por AFIP',
-          description: `Comprobante ${invoice.invoiceNumber} · CAE ${invoice.cae} · vence ${invoice.caeExpiration}`,
-          color: 'success'
-        })
-      } catch (error) {
-        toast.add({
-          title: 'Venta guardada; factura pendiente',
-          description: error instanceof Error ? error.message : 'La venta está registrada. Revisa ARCA y vuelve a facturarla desde el historial.',
-          color: 'warning'
-        })
-      } finally {
-        issuingInvoiceId.value = null
-      }
+      void issueCreatedSaleInvoice(createdSaleId)
     }
     if (isDatabaseSection.value) {
       try {
@@ -1211,6 +1251,35 @@ async function requestAfipInvoice(id: string): Promise<{ invoiceNumber: number, 
   return response.data
 }
 
+async function issueCreatedSaleInvoice(id: string): Promise<void> {
+  issuingInvoiceId.value = id
+  try {
+    const invoice = await requestAfipInvoice(id)
+    toast.add({
+      title: 'Factura autorizada por AFIP',
+      description: `Comprobante ${invoice.invoiceNumber} · CAE ${invoice.cae} · vence ${invoice.caeExpiration}`,
+      color: 'success'
+    })
+  } catch (error) {
+    toast.add({
+      title: 'Venta guardada; factura requiere atención',
+      description: error instanceof Error ? error.message : 'La venta está registrada. Revisa el comprobante en el historial.',
+      color: 'warning'
+    })
+  } finally {
+    issuingInvoiceId.value = null
+    try {
+      await refresh()
+    } catch {
+      toast.add({
+        title: 'No se actualizó el historial',
+        description: 'La factura se procesó, pero no se pudo recargar la lista.',
+        color: 'warning'
+      })
+    }
+  }
+}
+
 function openReconcileModal(row: ManagementRow) {
   reconcileTargetRow.value = row
   reconcileMessage.value = ''
@@ -1233,7 +1302,7 @@ async function runInvoiceReconciliation(action: 'query_arca' | 'reset_unbilled')
     })
     reconcileMessage.value = response.message
     await refresh()
-    if (response.reconciled || response.billingStatus === 'unbilled') {
+    if (response.reconciled || response.billingStatus === 'not_invoiced') {
       toast.add({
         title: response.reconciled ? 'Comprobante conciliado' : 'Venta liberada',
         description: response.message,
@@ -1319,6 +1388,33 @@ async function issueAfipInvoice(row: ManagementRow) {
     toast.add({
       title: 'No se pudo confirmar la factura',
       description: error instanceof Error ? error.message : 'Revisa el estado del comprobante en ARCA antes de volver a intentarlo.',
+      color: 'error'
+    })
+  } finally {
+    issuingInvoiceId.value = null
+  }
+}
+
+async function retryAfipInvoice(row: ManagementRow) {
+  if (issuingInvoiceId.value) return
+  const id = String(row.id)
+  issuingInvoiceId.value = id
+  try {
+    const invoice = await $fetch<{ data: { invoiceNumber: number, cae: string, caeExpiration: string } }>(
+      `/api/sales/${id}/retry-invoice`,
+      { method: 'POST' }
+    )
+    toast.add({
+      title: 'Factura autorizada por AFIP',
+      description: `Comprobante ${invoice.data.invoiceNumber} · CAE ${invoice.data.cae} · vence ${invoice.data.caeExpiration}`,
+      color: 'success'
+    })
+    await refresh()
+  } catch (error) {
+    await refresh()
+    toast.add({
+      title: 'No se pudo reintentar la factura',
+      description: error instanceof Error ? error.message : 'La venta permanece guardada. Revisa el estado fiscal antes de otro intento.',
       color: 'error'
     })
   } finally {
@@ -1941,9 +2037,12 @@ async function saveQuickStock() {
                     {{ formatCell(field, row[field.key]) }}
                   </span>
                 </div>
+                <p v-if="row.detalleFactura" class="rounded-lg bg-warning/10 p-3 text-xs text-muted">
+                  {{ row.detalleFactura }}
+                </p>
                 <div v-if="isEditable || section === 'facturas'" class="flex flex-wrap justify-end gap-2 border-t border-default pt-3">
                   <UButton
-                    v-if="section === 'ventas' && isManagerOrAdmin && row.estado === 'Completada' && !row.cae && row.estadoFactura === 'unbilled'"
+                    v-if="section === 'ventas' && isManagerOrAdmin && row.estado === 'Completada' && !row.cae && row.estadoFactura === 'not_invoiced'"
                     label="Emitir factura AFIP"
                     icon="i-lucide-receipt-text"
                     color="success"
@@ -1952,6 +2051,17 @@ async function saveQuickStock() {
                     :loading="issuingInvoiceId === String(row.id)"
                     :disabled="Boolean(issuingInvoiceId)"
                     @click="issueAfipInvoice(row)"
+                  />
+                  <UButton
+                    v-if="section === 'ventas' && isManagerOrAdmin && row.estado === 'Completada' && !row.cae && row.estadoFactura === 'error' && row.facturaIncierta !== true"
+                    label="Reintentar factura"
+                    icon="i-lucide-refresh-cw"
+                    color="warning"
+                    variant="subtle"
+                    class="min-h-11 touch-manipulation"
+                    :loading="issuingInvoiceId === String(row.id)"
+                    :disabled="Boolean(issuingInvoiceId)"
+                    @click="retryAfipInvoice(row)"
                   />
                   <UButton
                     v-if="section === 'ventas' && canCompleteSale(row)"
@@ -1972,7 +2082,7 @@ async function saveQuickStock() {
                     @click="shareReceipt(row)"
                   />
                   <UButton
-                    v-if="(section === 'ventas' || section === 'facturas') && isManagerOrAdmin && row.estadoFactura === 'unknown' && !row.cae"
+                    v-if="(section === 'ventas' || section === 'facturas') && isManagerOrAdmin && row.facturaIncierta === true && !row.cae"
                     label="Conciliar ARCA"
                     icon="i-lucide-refresh-cw"
                     color="warning"

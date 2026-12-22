@@ -82,6 +82,7 @@ const zoneInput = z.object({
   color: z.string().trim().min(1).max(255)
 })
 const saleInput = z.object({
+  idempotencyKey: z.string().uuid(),
   clienteId: positiveId.optional().nullable(),
   cliente: z.string().trim().min(1).max(255).default('Consumidor Final'),
   clienteNuevo: z.object({
@@ -95,6 +96,7 @@ const saleInput = z.object({
   vendedor: z.string().trim().min(1).max(255).default('Panel de gestión'),
   fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   estado: z.enum(['Completada', 'Pendiente']).default('Completada'),
+  medioPago: z.enum(['cash', 'transfer', 'card', 'other']).default('cash'),
   items: z.array(z.object({
     productoId: positiveId,
     cantidad: z.coerce.number().int().positive().max(1000000),
@@ -239,6 +241,20 @@ export default defineEventHandler(async (event) => {
         }
 
         const sale = await db.transaction(async (tx) => {
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${input.idempotencyKey}))`)
+          const [existingSale] = await tx.select({
+            id: sales.id,
+            total: sales.totalPrice
+          }).from(sales).where(eq(sales.idempotencyKey, input.idempotencyKey)).limit(1)
+          if (existingSale) {
+            return {
+              ...existingSale,
+              total: Number(existingSale.total),
+              createdCustomer: null,
+              duplicate: true
+            }
+          }
+
           let customerId = input.clienteId ?? null
           let customerName = input.cliente
           let customerTaxId: string | null = null
@@ -337,6 +353,8 @@ export default defineEventHandler(async (event) => {
             date: input.fecha,
             status: input.estado,
             totalPrice: total.toFixed(2),
+            paymentMethod: input.medioPago,
+            idempotencyKey: input.idempotencyKey,
             invoiceType: 99,
             pointOfSale: 1,
             customerFiscalAddress,
@@ -345,7 +363,7 @@ export default defineEventHandler(async (event) => {
             docType: 99,
             netAmount: total.toFixed(2),
             vatAmount: '0.00',
-            billingStatus: 'unbilled',
+            billingStatus: 'not_invoiced',
             inventoryAppliedAt: appliesInventory ? now : null
           }).returning({ id: sales.id }))[0], 'crear la venta')
 
@@ -358,8 +376,24 @@ export default defineEventHandler(async (event) => {
               potSize: item.potSize
             })
           }
-          return { ...created, total, createdCustomer }
+          return { ...created, total, createdCustomer, duplicate: false }
+        }).catch(async (error) => {
+          if (!isUniqueConstraintError(error)) throw error
+          const [existingSale] = await db.select({
+            id: sales.id,
+            total: sales.totalPrice
+          }).from(sales).where(eq(sales.idempotencyKey, input.idempotencyKey)).limit(1)
+          if (!existingSale) throw error
+          return {
+            ...existingSale,
+            total: Number(existingSale.total),
+            createdCustomer: null,
+            duplicate: true
+          }
         })
+        if (sale.duplicate) {
+          return { success: true, data: { id: String(sale.id), total: sale.total } }
+        }
         if (sale.createdCustomer) {
           await logAuditEvent(event, {
             action: 'CUSTOMER_CREATED',

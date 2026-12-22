@@ -17,6 +17,13 @@ const mainLinks = computed<NavigationMenuItem[]>(() => [
     icon: 'i-lucide-shopping-bag',
     to: '/admin/ventas'
   },
+  ...(isManagerOrAdmin.value
+    ? [{
+        label: 'Caja',
+        icon: 'i-lucide-wallet',
+        to: '/admin/caja'
+      }]
+    : []),
   {
     label: 'Productos',
     icon: 'i-lucide-flower-2',

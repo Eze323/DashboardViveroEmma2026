@@ -59,6 +59,7 @@ const saleInput = z.object({
   vendedor: z.string().trim().min(1).max(255),
   fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   estado: z.enum(['Completada', 'Pendiente']),
+  medioPago: z.enum(['cash', 'transfer', 'card', 'other']),
   items: z.array(z.object({
     productoId: idField,
     cantidad: z.coerce.number().int().positive().max(1000000),
@@ -392,8 +393,11 @@ export default defineEventHandler(async (event) => {
           if (oldSale.status === 'Cancelada' || oldSale.status === 'Anulada') {
             throw createError({ statusCode: 409, statusMessage: 'Una venta cancelada o anulada no se puede editar.' })
           }
-          if (oldSale.cae || oldSale.billingStatus === 'billed') {
+          if (oldSale.cae || oldSale.billingStatus === 'issued') {
             throw createError({ statusCode: 409, statusMessage: 'Un comprobante fiscal emitido es inmutable.' })
+          }
+          if (oldSale.billingStatus === 'pending' || oldSale.billingOutcomeUncertain) {
+            throw createError({ statusCode: 409, statusMessage: 'La venta no se puede editar mientras ARCA procesa o requiere conciliación.' })
           }
           if (oldSale.status === 'Completada' && oldSale.inventoryAppliedAt === null && input.items) {
             throw createError({
@@ -481,6 +485,7 @@ export default defineEventHandler(async (event) => {
             date: input.fecha ?? oldSale.date,
             status: nextStatus,
             totalPrice: total.toFixed(2),
+            paymentMethod: input.medioPago ?? oldSale.paymentMethod,
             inventoryAppliedAt: newApplied ? oldSale.inventoryAppliedAt ?? new Date() : null,
             updatedAt: new Date()
           }).where(eq(sales.id, id)).returning({

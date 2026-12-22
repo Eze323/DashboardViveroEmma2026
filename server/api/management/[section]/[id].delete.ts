@@ -220,8 +220,11 @@ export default defineEventHandler(async (event) => {
           .where(and(eq(sales.id, id), notDeleted(sales))).for('update')
         if (!sale) throw createError({ statusCode: 404, statusMessage: 'No se encontró una venta activa.' })
 
-        if (sale.cae || sale.billingStatus === 'billed') {
+        if (sale.cae || sale.billingStatus === 'issued') {
           throw createError({ statusCode: 409, statusMessage: 'Un comprobante fiscal emitido no se puede cancelar desde el panel.' })
+        }
+        if (sale.billingStatus === 'pending' || sale.billingOutcomeUncertain) {
+          throw createError({ statusCode: 409, statusMessage: 'La venta no se puede cancelar mientras ARCA procesa o requiere conciliación.' })
         }
         if (sale.status === 'Cancelada' && sale.deletedAt !== null) {
           throw createError({ statusCode: 409, statusMessage: 'La venta ya fue cancelada y eliminada.' })

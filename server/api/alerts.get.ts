@@ -39,7 +39,7 @@ export default defineEventHandler(async (event) => {
     }).from(sales)
       .where(and(
         notDeleted(sales),
-        eq(sales.billingStatus, 'unknown'),
+        eq(sales.billingOutcomeUncertain, true),
         sql`${sales.cae} is null`
       ))
       .limit(10)

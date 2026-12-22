@@ -174,6 +174,18 @@ function addQuantity(line: SaleDraftLine) {
           @update:model-value="selectSaleStatus"
         />
       </UFormField>
+      <UFormField label="Medio de pago" required>
+        <USelect
+          v-model="draft.paymentMethod"
+          :items="[
+            { label: 'Efectivo', value: 'cash' },
+            { label: 'Transferencia', value: 'transfer' },
+            { label: 'Tarjeta', value: 'card' },
+            { label: 'Otro', value: 'other' }
+          ]"
+          class="w-full"
+        />
+      </UFormField>
     </section>
 
     <UModal v-model:open="customerModalOpen" title="Agregar cliente a la venta">
@@ -300,7 +312,7 @@ function addQuantity(line: SaleDraftLine) {
         Buscando productos...
       </div>
       <div v-else-if="search.length >= 2 && !store.searchResults.length" class="space-y-3 rounded-xl border border-dashed border-default p-4 text-center text-sm text-muted">
-        <p>No se encontraron productos publicados para esa búsqueda.</p>
+        <p>+ No se encontraron productos publicados para esa búsqueda.</p>
         <div v-if="isManagerOrAdmin" class="flex flex-wrap justify-center gap-2">
           <UButton
             label="Pausar venta y crear/editar producto"

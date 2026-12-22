@@ -23,6 +23,7 @@ export interface SaleDraft {
   date: string
   seller: string
   status: 'Completada' | 'Pendiente'
+  paymentMethod: 'cash' | 'transfer' | 'card' | 'other'
   requestInvoice: boolean
   lines: SaleDraftLine[]
 }
@@ -73,6 +74,7 @@ function emptyDraft(): SaleDraft {
     date: today(),
     seller: '',
     status: 'Completada',
+    paymentMethod: 'cash',
     requestInvoice: false,
     lines: []
   }
@@ -103,6 +105,8 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
   const editingSaleId = ref<string | null>(null)
   const existingSaleQuantities = ref<Record<string, number>>({})
   const existingSaleInventoryApplied = ref(false)
+  const saleAttemptKey = ref<string | null>(null)
+  const saleAttemptFingerprint = ref('')
   const searchResults = ref<SaleCatalogProduct[]>([])
   const searchLoading = ref(false)
   const searchError = ref('')
@@ -281,6 +285,7 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
     date: string
     seller: string
     status: 'Completada' | 'Pendiente'
+    paymentMethod?: SaleDraft['paymentMethod']
     inventoryApplied: boolean
     items: Array<{ productId: string, size: string, quantity: number }>
   }): void {
@@ -299,6 +304,7 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
       date: data.date,
       seller: data.seller,
       status: data.status,
+      paymentMethod: data.paymentMethod ?? 'cash',
       requestInvoice: false,
       lines: data.items.map(item => ({
         id: crypto.randomUUID(),
@@ -344,6 +350,8 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
     pausedEditDraft.value = null
     existingSaleQuantities.value = {}
     existingSaleInventoryApplied.value = false
+    saleAttemptKey.value = null
+    saleAttemptFingerprint.value = ''
     draft.value = emptyDraft()
     savedNewDraft.value = emptyDraft()
   }
@@ -375,6 +383,15 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
     return variantFor(productId, size)?.price ?? 0
   }
 
+  function idempotencyKeyFor(payload: Record<string, unknown>): string {
+    const fingerprint = JSON.stringify(payload)
+    if (saleAttemptFingerprint.value !== fingerprint || !saleAttemptKey.value) {
+      saleAttemptFingerprint.value = fingerprint
+      saleAttemptKey.value = crypto.randomUUID()
+    }
+    return saleAttemptKey.value
+  }
+
   watch(draft, (value) => {
     if (!editingExistingSale.value && JSON.stringify(savedNewDraft.value) !== JSON.stringify(value)) {
       savedNewDraft.value = copyDraft(value)
@@ -401,6 +418,7 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
       fecha: draft.value.date,
       vendedor: draft.value.seller,
       estado: draft.value.status,
+      medioPago: draft.value.paymentMethod ?? 'cash',
       items: draft.value.lines.map(line => ({
         productoId: Number(line.productId),
         medida: line.size,
@@ -451,7 +469,8 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
     productFor,
     variantsFor,
     priceFor,
-    payload
+    payload,
+    idempotencyKeyFor
   }
 }, {
   persist: {
@@ -463,7 +482,9 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
       'editingExistingSale',
       'editingSaleId',
       'existingSaleQuantities',
-      'existingSaleInventoryApplied'
+      'existingSaleInventoryApplied',
+      'saleAttemptKey',
+      'saleAttemptFingerprint'
     ]
   }
 })

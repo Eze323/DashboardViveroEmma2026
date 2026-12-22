@@ -12,8 +12,12 @@ import {
   time,
   timestamp,
   uniqueIndex,
+  uuid,
   varchar
 } from 'drizzle-orm/pg-core'
+
+export type SalePaymentMethod = 'cash' | 'transfer' | 'card' | 'other'
+export type SaleBillingStatus = 'not_invoiced' | 'pending' | 'issued' | 'error'
 
 export const roleEnum = pgEnum('role', ['admin', 'encargado', 'vendedor', 'operario', 'user'])
 export const stockMovementTypeEnum = pgEnum('stock_movement_type', ['REBOOT_IN', 'SALE', 'MANUAL_ADJUSTMENT'])
@@ -84,6 +88,8 @@ export const sales = pgTable('sales', {
   time: time('time'),
   status: varchar('status', { length: 255 }).notNull(),
   totalPrice: decimal('total_price', { precision: 10, scale: 2 }).notNull(),
+  paymentMethod: varchar('payment_method', { length: 20 }).$type<SalePaymentMethod>().notNull().default('cash'),
+  idempotencyKey: uuid('idempotency_key'),
   invoiceType: integer('invoice_type'),
   pointOfSale: integer('point_of_sale'),
   invoiceNumber: bigint('invoice_number', { mode: 'number' }),
@@ -96,12 +102,16 @@ export const sales = pgTable('sales', {
   vatAmount: decimal('vat_amount', { precision: 12, scale: 2 }),
   cae: varchar('cae', { length: 20 }),
   caeExpiration: date('cae_expiration'),
-  billingStatus: varchar('billing_status', { length: 20 }).notNull().default('unbilled'),
+  billingStatus: varchar('billing_status', { length: 20 }).$type<SaleBillingStatus>().notNull().default('not_invoiced'),
+  billingError: text('billing_error'),
+  billingOutcomeUncertain: boolean('billing_outcome_uncertain').notNull().default(false),
   inventoryAppliedAt: timestamp('inventory_applied_at'),
   createdAt: timestamp('created_at'),
   updatedAt: timestamp('updated_at'),
   deletedAt: timestamp('deleted_at', { mode: 'date' })
-})
+}, table => [
+  uniqueIndex('sales_idempotency_key_unique').on(table.idempotencyKey)
+])
 
 export const saleItems = pgTable('sale_items', {
   id: bigserial('id', { mode: 'number' }).primaryKey(),

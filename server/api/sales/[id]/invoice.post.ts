@@ -1,5 +1,6 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import { getRouterParam } from 'h3'
+import type { H3Event } from 'h3'
 import { customers, products, saleItems, sales } from '../../../../src/db/schema'
 import { requireRole } from '../../../utils/auth'
 import { logAuditEvent } from '../../../utils/audit'
@@ -13,10 +14,9 @@ function requireRow<T>(row: T | undefined): T {
   return row
 }
 
-export default defineEventHandler(async (event) => {
+export async function issueSaleInvoice(event: H3Event, retry = false) {
   requireRole(event, 'admin', 'encargado')
   const id = parsePositiveId(getRouterParam(event, 'id'))
-  const settings = getAfipSettings()
   const db = useDrizzle()
 
   const sale = requireRow((await db.select({
@@ -29,15 +29,42 @@ export default defineEventHandler(async (event) => {
     total: sales.totalPrice,
     status: sales.status,
     cae: sales.cae,
-    billingStatus: sales.billingStatus
+    billingStatus: sales.billingStatus,
+    billingOutcomeUncertain: sales.billingOutcomeUncertain
   }).from(sales).leftJoin(customers, eq(sales.customerId, customers.id))
     .where(and(eq(sales.id, id), notDeleted(sales))).limit(1))[0])
 
   if (sale.status !== 'Completada') {
     throw createError({ statusCode: 409, statusMessage: 'Solo se pueden facturar ventas completadas.' })
   }
-  if (sale.cae || sale.billingStatus === 'billed') {
+  if (sale.cae || sale.billingStatus === 'issued') {
     throw createError({ statusCode: 409, statusMessage: 'Esta venta ya tiene un comprobante fiscal autorizado.' })
+  }
+  const requiredStatus = retry ? 'error' : 'not_invoiced'
+  if (sale.billingStatus !== requiredStatus || (retry && sale.billingOutcomeUncertain)) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: sale.billingOutcomeUncertain
+        ? 'ARCA pudo haber autorizado el comprobante. Conciliá el resultado antes de reintentar.'
+        : 'La venta no está disponible para este intento de facturación.'
+    })
+  }
+
+  async function markPreparationError(message: string): Promise<void> {
+    await db.update(sales).set({
+      billingStatus: 'error',
+      billingError: message.slice(0, 4000),
+      billingOutcomeUncertain: false,
+      updatedAt: new Date()
+    }).where(and(eq(sales.id, id), eq(sales.billingStatus, requiredStatus)))
+  }
+
+  let settings: ReturnType<typeof getAfipSettings>
+  try {
+    settings = getAfipSettings()
+  } catch (error) {
+    await markPreparationError(error instanceof Error ? error.message : 'La configuración de ARCA no está disponible.')
+    throw error
   }
 
   const items = await db.select({
@@ -48,34 +75,54 @@ export default defineEventHandler(async (event) => {
     unitPrice: saleItems.unitPrice
   }).from(saleItems).innerJoin(products, eq(saleItems.productId, products.id))
     .where(and(eq(saleItems.saleId, id), notDeleted(saleItems)))
-  if (!items.length) throw createError({ statusCode: 409, statusMessage: 'La venta no tiene artículos facturables.' })
+  if (!items.length) {
+    const message = 'La venta no tiene artículos facturables.'
+    await markPreparationError(message)
+    throw createError({ statusCode: 409, statusMessage: message })
+  }
 
   const docDigits = sale.customerTaxId?.replace(/\D/g, '') || null
   if ((sale.customerId !== null || docDigits) && !sale.customerIvaCondition) {
-    throw createError({ statusCode: 400, statusMessage: 'Completa la condición frente al IVA del cliente antes de emitir la factura.' })
+    const message = 'Completa la condición frente al IVA del cliente antes de emitir la factura.'
+    await markPreparationError(message)
+    throw createError({ statusCode: 400, statusMessage: message })
   }
   if (sale.customerIvaCondition && !sale.customerIvaCondition.toLowerCase().includes('consumidor final') && !docDigits) {
-    throw createError({ statusCode: 400, statusMessage: 'Completa el CUIT o DNI del cliente antes de emitir la factura.' })
+    const message = 'Completa el CUIT o DNI del cliente antes de emitir la factura.'
+    await markPreparationError(message)
+    throw createError({ statusCode: 400, statusMessage: message })
   }
-  const voucher = prepareAfipVoucher(settings, {
-    recipient: {
-      name: sale.customer,
-      taxId: docDigits,
-      ivaCondition: sale.customerIvaCondition
-    },
-    totalAmount: Number(sale.total),
-    lines: items.map(item => ({
-      description: `${item.name}${item.size ? ` · Maceta ${item.size}` : ''}`,
-      quantity: item.quantity,
-      grossAmount: item.quantity * Number(item.unitPrice)
-    }))
-  })
+  let voucher: ReturnType<typeof prepareAfipVoucher>
+  try {
+    voucher = prepareAfipVoucher(settings, {
+      recipient: {
+        name: sale.customer,
+        taxId: docDigits,
+        ivaCondition: sale.customerIvaCondition
+      },
+      totalAmount: Number(sale.total),
+      lines: items.map(item => ({
+        description: `${item.name}${item.size ? ` · Maceta ${item.size}` : ''}`,
+        quantity: item.quantity,
+        grossAmount: item.quantity * Number(item.unitPrice)
+      }))
+    })
+  } catch (error) {
+    await markPreparationError(error instanceof Error ? error.message : 'No se pudo preparar el comprobante para ARCA.')
+    throw error
+  }
 
-  const [claimed] = await db.update(sales).set({ billingStatus: 'processing', updatedAt: new Date() })
+  const [claimed] = await db.update(sales).set({
+    billingStatus: 'pending',
+    billingError: null,
+    billingOutcomeUncertain: false,
+    updatedAt: new Date()
+  })
     .where(and(
       eq(sales.id, id),
       isNull(sales.cae),
-      sql`coalesce(${sales.billingStatus}, 'unbilled') = 'unbilled'`
+      eq(sales.billingStatus, requiredStatus),
+      notDeleted(sales)
     )).returning({ id: sales.id })
   if (!claimed) {
     throw createError({ statusCode: 409, statusMessage: 'La venta ya se está facturando o requiere conciliación manual en ARCA.' })
@@ -110,7 +157,13 @@ export default defineEventHandler(async (event) => {
     }) as { CAE?: string, CAEFchVto?: string, voucherNumber?: number }
   } catch (error) {
     console.error('No se pudo confirmar la respuesta de ARCA para la venta:', id, error)
-    await db.update(sales).set({ billingStatus: 'unknown', updatedAt: new Date() }).where(eq(sales.id, id))
+    const errorMessage = error instanceof Error ? error.message : 'Error desconocido de ARCA'
+    await db.update(sales).set({
+      billingStatus: 'error',
+      billingError: errorMessage.slice(0, 4000),
+      billingOutcomeUncertain: true,
+      updatedAt: new Date()
+    }).where(eq(sales.id, id))
     await logAuditEvent(event, {
       action: 'INVOICE_UNCERTAIN',
       entity: 'sales',
@@ -118,17 +171,23 @@ export default defineEventHandler(async (event) => {
       details: {
         voucherType: voucher.voucherType,
         pointOfSale: voucher.pointOfSale,
-        errorMessage: error instanceof Error ? error.message : 'Error desconocido de ARCA'
+        errorMessage
       }
     })
-    throw createError({ statusCode: 502, statusMessage: 'ARCA no confirmó el resultado. La venta quedó bloqueada para evitar duplicados; verificá el punto de venta antes de reintentar.' })
+    throw createError({ statusCode: 502, statusMessage: 'ARCA no confirmó el resultado. La venta se guardó con error; conciliá el comprobante antes de reintentar para evitar duplicados.' })
   }
 
   const cae = authorization.CAE
   const caeExpiration = authorization.CAEFchVto
   const voucherNumber = authorization.voucherNumber
   if (!cae || !caeExpiration || !voucherNumber) {
-    await db.update(sales).set({ billingStatus: 'unknown', updatedAt: new Date() }).where(eq(sales.id, id))
+    const errorMessage = 'ARCA respondió sin los datos de autorización esperados.'
+    await db.update(sales).set({
+      billingStatus: 'error',
+      billingError: errorMessage,
+      billingOutcomeUncertain: true,
+      updatedAt: new Date()
+    }).where(eq(sales.id, id))
     await logAuditEvent(event, {
       action: 'INVOICE_UNCERTAIN',
       entity: 'sales',
@@ -136,10 +195,10 @@ export default defineEventHandler(async (event) => {
       details: {
         voucherType: voucher.voucherType,
         pointOfSale: voucher.pointOfSale,
-        reason: 'Respuesta incompleta de ARCA'
+        reason: errorMessage
       }
     })
-    throw createError({ statusCode: 502, statusMessage: 'ARCA respondió sin los datos de autorización esperados. La venta requiere conciliación manual.' })
+    throw createError({ statusCode: 502, statusMessage: 'ARCA respondió sin los datos de autorización esperados. La venta se guardó con error y requiere conciliación manual.' })
   }
 
   await db.transaction(async (tx) => {
@@ -156,7 +215,9 @@ export default defineEventHandler(async (event) => {
       vatAmount: voucher.vatAmount.toFixed(2),
       cae,
       caeExpiration,
-      billingStatus: 'billed',
+      billingStatus: 'issued',
+      billingError: null,
+      billingOutcomeUncertain: false,
       updatedAt: new Date()
     }).where(eq(sales.id, id))
 
@@ -196,4 +257,6 @@ export default defineEventHandler(async (event) => {
       caeExpiration
     }
   }
-})
+}
+
+export default defineEventHandler(event => issueSaleInvoice(event))

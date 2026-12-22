@@ -167,7 +167,7 @@ export const useSalesDraftStore = defineStore('sales-draft', () => {
         query: { page: 1, limit: 8, q: normalized, status: 'Publicado' }
       })
       if (requestId !== latestSearch) return
-      searchResults.value = response.data.filter(product => product.stock > 0).map(product => ({ ...product }))
+      searchResults.value = response.data.map(product => ({ ...product }))
       for (const product of searchResults.value) productDetails.value[product.id] = product
     } catch (error) {
       if (requestId === latestSearch) {

@@ -300,7 +300,7 @@ function addQuantity(line: SaleDraftLine) {
         Buscando productos...
       </div>
       <div v-else-if="search.length >= 2 && !store.searchResults.length" class="space-y-3 rounded-xl border border-dashed border-default p-4 text-center text-sm text-muted">
-        <p>No se encontraron productos activos con stock para esa búsqueda.</p>
+        <p>No se encontraron productos publicados para esa búsqueda.</p>
         <div v-if="isManagerOrAdmin" class="flex flex-wrap justify-center gap-2">
           <UButton
             label="Pausar venta y crear/editar producto"
@@ -372,7 +372,9 @@ function addQuantity(line: SaleDraftLine) {
             <p class="text-sm font-semibold text-highlighted">
               {{ currency(product.precio) }}
             </p>
-            <span class="text-xs text-primary">Agregar</span>
+            <span :class="['text-xs', product.stock > 0 ? 'text-primary' : 'text-muted']">
+              {{ product.stock > 0 ? 'Agregar' : 'Sin stock' }}
+            </span>
           </div>
         </button>
       </div>

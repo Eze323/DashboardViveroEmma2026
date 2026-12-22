@@ -341,7 +341,7 @@ function addQuantity(line: SaleDraftLine) {
           />
         </div>
       </div>
-      <div v-else-if="store.searchResults.length" class="max-h-64 space-y-2 overflow-y-auto">
+      <div v-if="store.searchResults.length" class="max-h-64 space-y-2 overflow-y-auto">
         <button
           v-for="product in store.searchResults"
           :key="product.id"

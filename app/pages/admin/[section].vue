@@ -1550,7 +1550,7 @@ async function saveQuickStock() {
 
   isQuickStockSaving.value = true
   try {
-    const priceRaw = quickStockNewPrice.value.trim()
+    const priceRaw = String(quickStockNewPrice.value ?? '').trim()
     const newPriceVal = priceRaw ? Number(priceRaw) : undefined
     if (newPriceVal !== undefined && (!Number.isFinite(newPriceVal) || newPriceVal < 0)) {
       toast.add({

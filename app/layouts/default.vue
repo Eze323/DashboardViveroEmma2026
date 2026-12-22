@@ -3,6 +3,7 @@ import type { NavigationMenuItem } from '@nuxt/ui'
 
 const open = ref(false)
 const { isAdmin, isManagerOrAdmin } = useAuthSession()
+const route = useRoute()
 
 const mainLinks = computed<NavigationMenuItem[]>(() => [
   ...(isAdmin.value
@@ -115,6 +116,10 @@ const groups = computed(() => [{
   id: 'sections',
   items: searchLinks.value
 }])
+
+const stockRouteActive = computed(() =>
+  route.path === '/admin/productos' || route.path.startsWith('/dashboard/inventory')
+)
 </script>
 
 <template>
@@ -178,4 +183,56 @@ const groups = computed(() => [{
     <NotificationsSlideover />
     <ManagementPausedSaleBar />
   </UDashboardGroup>
+
+  <nav
+    aria-label="Navegación rápida"
+    class="fixed inset-x-0 bottom-0 z-40 border-t border-default bg-default/95 px-2 pt-1.5 pb-[env(safe-area-inset-bottom)] shadow-lg backdrop-blur-md md:hidden"
+  >
+    <div :class="['mx-auto grid max-w-lg', isManagerOrAdmin ? 'grid-cols-4' : 'grid-cols-3']">
+      <NuxtLink
+        to="/admin/ventas"
+        :aria-current="route.path === '/admin/ventas' ? 'page' : undefined"
+        :class="[
+          'flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium touch-manipulation',
+          route.path === '/admin/ventas' ? 'text-primary' : 'text-muted'
+        ]"
+      >
+        <UIcon name="i-lucide-shopping-bag" class="size-5" />
+        <span>Venta</span>
+      </NuxtLink>
+      <NuxtLink
+        to="/admin/productos"
+        :aria-current="stockRouteActive ? 'page' : undefined"
+        :class="[
+          'flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium touch-manipulation',
+          stockRouteActive ? 'text-primary' : 'text-muted'
+        ]"
+      >
+        <UIcon name="i-lucide-package" class="size-5" />
+        <span>Stock</span>
+      </NuxtLink>
+      <NuxtLink
+        v-if="isManagerOrAdmin"
+        to="/admin/caja"
+        :aria-current="route.path === '/admin/caja' ? 'page' : undefined"
+        :class="[
+          'flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium touch-manipulation',
+          route.path === '/admin/caja' ? 'text-primary' : 'text-muted'
+        ]"
+      >
+        <UIcon name="i-lucide-wallet" class="size-5" />
+        <span>Caja</span>
+      </NuxtLink>
+      <button
+        type="button"
+        class="flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl text-xs font-medium text-muted touch-manipulation"
+        :aria-expanded="open"
+        aria-label="Abrir menú de secciones"
+        @click="open = !open"
+      >
+        <UIcon name="i-lucide-menu" class="size-5" />
+        <span>Más</span>
+      </button>
+    </div>
+  </nav>
 </template>

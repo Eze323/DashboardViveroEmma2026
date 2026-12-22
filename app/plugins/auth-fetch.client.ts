@@ -12,7 +12,7 @@ export default defineNuxtPlugin(() => {
       handlingUnauthorized = true
       const { clearSession } = useAuthSession()
       clearSession()
-      navigateTo('/login?expired=1').finally(() => {
+      void Promise.resolve(navigateTo('/login?expired=1')).finally(() => {
         handlingUnauthorized = false
       })
     }

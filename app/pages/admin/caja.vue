@@ -163,12 +163,12 @@ onMounted(() => {
         <template v-else>
           <section class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
             <UFormField label="Fecha del cierre">
-              <UInput v-model="date" type="date" class="w-full" />
+              <UInput v-model="date" type="date" class="w-full text-base sm:text-sm" />
             </UFormField>
             <UButton
               label="Consultar"
               icon="i-lucide-search"
-              class="min-h-11 w-full self-end sm:w-auto"
+              class="min-h-[52px] w-full self-end sm:w-auto"
               :loading="loading"
               @click="loadSummary"
             />
@@ -190,7 +190,7 @@ onMounted(() => {
                 <p class="text-sm text-muted">
                   Ventas completadas
                 </p>
-                <p class="mt-2 break-words text-xl font-bold text-highlighted sm:text-2xl">
+                <p class="mt-2 break-words text-xl font-bold tabular-nums text-highlighted sm:text-2xl">
                   {{ summary.totals.saleCount }}
                 </p>
               </UCard>
@@ -198,7 +198,7 @@ onMounted(() => {
                 <p class="text-sm text-muted">
                   Total vendido
                 </p>
-                <p class="mt-2 break-words text-xl font-bold text-highlighted sm:text-2xl">
+                <p class="mt-2 break-words text-xl font-bold tabular-nums text-highlighted sm:text-2xl">
                   {{ currency(summary.totals.total) }}
                 </p>
               </UCard>
@@ -206,7 +206,7 @@ onMounted(() => {
                 <p class="text-sm text-muted">
                   Facturado en ARCA
                 </p>
-                <p class="mt-2 break-words text-xl font-bold text-highlighted sm:text-2xl">
+                <p class="mt-2 break-words text-xl font-bold tabular-nums text-highlighted sm:text-2xl">
                   {{ currency(summary.totals.issuedTotal) }}
                 </p>
               </UCard>
@@ -214,7 +214,7 @@ onMounted(() => {
                 <p class="text-sm text-muted">
                   No facturado en ARCA
                 </p>
-                <p class="mt-2 break-words text-xl font-bold text-highlighted sm:text-2xl">
+                <p class="mt-2 break-words text-xl font-bold tabular-nums text-highlighted sm:text-2xl">
                   {{ currency(summary.totals.notInvoicedTotal) }}
                 </p>
               </UCard>
@@ -244,10 +244,10 @@ onMounted(() => {
                       <span class="font-semibold text-highlighted">{{ methodLabels[item.paymentMethod] }}</span>
                       <span class="text-sm text-muted">{{ item.count }} ventas</span>
                     </div>
-                    <p class="break-words text-xl font-bold text-primary">
+                    <p class="break-words text-xl font-bold tabular-nums text-primary">
                       {{ currency(item.total) }}
                     </p>
-                    <div class="grid grid-cols-2 gap-2 text-xs text-muted">
+                    <div class="grid grid-cols-2 gap-2 text-xs tabular-nums text-muted">
                       <span class="min-w-0 break-words">ARCA: {{ currency(item.issuedTotal) }}</span>
                       <span class="min-w-0 break-words">No facturado: {{ currency(item.notInvoicedTotal) }}</span>
                       <span v-if="item.errorTotal" class="min-w-0 break-words">Con error: {{ currency(item.errorTotal) }}</span>
@@ -286,19 +286,19 @@ onMounted(() => {
                         <td class="py-3 pr-4 font-medium text-highlighted">
                           {{ methodLabels[item.paymentMethod] }}
                         </td>
-                        <td class="py-3 pr-4">
+                        <td class="py-3 pr-4 tabular-nums">
                           {{ item.count }}
                         </td>
-                        <td class="py-3 pr-4">
+                        <td class="py-3 pr-4 tabular-nums">
                           {{ currency(item.total) }}
                         </td>
-                        <td class="py-3 pr-4">
+                        <td class="py-3 pr-4 tabular-nums">
                           {{ currency(item.issuedTotal) }}
                         </td>
-                        <td class="py-3 pr-4">
+                        <td class="py-3 pr-4 tabular-nums">
                           {{ currency(item.notInvoicedTotal) }}
                         </td>
-                        <td class="py-3">
+                        <td class="py-3 tabular-nums">
                           {{ currency(item.errorTotal) }}
                         </td>
                       </tr>
@@ -316,7 +316,7 @@ onMounted(() => {
                 <div class="space-y-4">
                   <div class="flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm">
                     <span class="min-w-0 text-muted">Efectivo esperado</span>
-                    <span class="break-words font-semibold text-highlighted">{{ currency(expectedCash) }}</span>
+                    <span class="break-words font-semibold tabular-nums text-highlighted">{{ currency(expectedCash) }}</span>
                   </div>
                   <UFormField label="Efectivo contado">
                     <UInput
@@ -324,12 +324,13 @@ onMounted(() => {
                       type="number"
                       min="0"
                       step="0.01"
-                      class="w-full"
+                      inputmode="decimal"
+                      class="w-full text-base tabular-nums sm:text-sm"
                     />
                   </UFormField>
                   <div v-if="cashDifference !== null" class="flex flex-wrap justify-between gap-x-3 gap-y-1 border-t border-default pt-4">
                     <span class="min-w-0 text-sm text-muted">Diferencia / desvío</span>
-                    <span :class="['break-words font-bold', cashDifference === 0 ? 'text-success' : cashDifference > 0 ? 'text-primary' : 'text-error']">
+                    <span :class="['break-words font-bold tabular-nums', cashDifference === 0 ? 'text-success' : cashDifference > 0 ? 'text-primary' : 'text-error']">
                       {{ currency(cashDifference) }}
                     </span>
                   </div>

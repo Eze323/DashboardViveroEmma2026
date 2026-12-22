@@ -45,7 +45,7 @@ function discard() {
   >
     <div
       v-if="visible"
-      class="fixed right-4 bottom-4 z-50 w-[min(24rem,calc(100vw-2rem))] rounded-2xl border border-primary/30 bg-default/95 p-3.5 shadow-xl backdrop-blur-md"
+      class="fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-50 w-[min(24rem,calc(100vw-2rem))] rounded-2xl border border-primary/30 bg-default/95 p-3.5 shadow-xl backdrop-blur-md md:bottom-4"
     >
       <div class="flex items-start justify-between gap-3">
         <div class="flex min-w-0 items-center gap-2.5">
@@ -56,7 +56,7 @@ function discard() {
             <p class="truncate text-sm font-semibold text-highlighted">
               {{ store.editingExistingSale && store.editingSaleId ? `Editando venta #${store.editingSaleId}` : 'Venta en pausa' }}
             </p>
-            <p class="text-xs text-muted">
+            <p class="text-xs text-muted tabular-nums">
               {{ store.pausedItemCount }} {{ store.pausedItemCount === 1 ? 'artículo' : 'artículos' }} · {{ formattedSubtotal }}
             </p>
           </div>

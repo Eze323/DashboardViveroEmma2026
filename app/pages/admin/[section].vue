@@ -1518,7 +1518,7 @@ async function shareReceipt(row: ManagementRow) {
 }
 
 function visibleCardFields(row: ManagementRow) {
-  return tableFields.value.filter(field => field.key !== 'archivado' && field.key !== 'imageUrl' && row[field.key] !== undefined).slice(0, 4)
+  return tableFields.value.filter(field => field.key !== 'archivado' && field.key !== 'imageUrl' && row[field.key] !== undefined).slice(0, 3)
 }
 
 function clearSearch() {
@@ -1886,7 +1886,7 @@ async function saveQuickStock() {
         </div>
 
         <div v-if="isLoading" aria-busy="true" aria-label="Cargando registros">
-          <div class="space-y-3 md:hidden">
+          <div class="space-y-3 lg:hidden">
             <UCard v-for="card in 3" :key="card">
               <div class="space-y-3">
                 <USkeleton class="h-5 w-2/3" />
@@ -1896,7 +1896,7 @@ async function saveQuickStock() {
               </div>
             </UCard>
           </div>
-          <div class="hidden space-y-3 md:block">
+          <div class="hidden space-y-3 lg:block">
             <div class="grid grid-cols-6 gap-4 rounded-lg bg-elevated/50 px-4 py-3">
               <USkeleton v-for="column in 6" :key="column" class="h-4 w-3/4" />
             </div>
@@ -1906,7 +1906,7 @@ async function saveQuickStock() {
           </div>
         </div>
 
-        <div v-else-if="displayRows.length" class="space-y-3 md:hidden">
+        <div v-else-if="displayRows.length" class="space-y-3 lg:hidden">
           <!-- Mobile Product Cards (Ultra touch-friendly) -->
           <template v-if="section === 'productos'">
             <div
@@ -1963,7 +1963,7 @@ async function saveQuickStock() {
                       :color="getProductStockBadge(row).color"
                       :variant="getProductStockBadge(row).variant"
                       size="sm"
-                      class="shrink-0 font-medium font-mono text-[11px]"
+                      class="shrink-0 font-medium font-mono tabular-nums text-[11px]"
                     >
                       <UIcon :name="getProductStockBadge(row).icon" class="mr-0.5 size-3" />
                       {{ getProductStockBadge(row).label }}
@@ -1977,7 +1977,7 @@ async function saveQuickStock() {
 
                   <!-- Price & Pot Size -->
                   <div class="mt-1.5 flex items-baseline justify-between gap-2">
-                    <span class="text-base sm:text-lg font-bold tracking-tight text-highlighted">
+                    <span class="text-base font-bold tracking-tight tabular-nums text-highlighted sm:text-lg">
                       {{ currency(Number(row.precio ?? 0)) }}
                     </span>
                     <span v-if="row.potSize" class="text-xs font-normal text-muted truncate">
@@ -2033,7 +2033,7 @@ async function saveQuickStock() {
                   <span class="shrink-0 text-xs font-medium uppercase tracking-wide text-muted">
                     {{ field.label }}
                   </span>
-                  <span class="break-words text-right text-sm font-medium text-highlighted">
+                  <span class="break-words text-right text-sm font-medium tabular-nums text-highlighted">
                     {{ formatCell(field, row[field.key]) }}
                   </span>
                 </div>
@@ -2134,7 +2134,7 @@ async function saveQuickStock() {
           </p>
         </div>
 
-        <div v-if="!isLoading" class="hidden overflow-x-auto md:block">
+        <div v-if="!isLoading" class="hidden overflow-x-auto lg:block">
           <UTable
             :data="displayRows"
             :columns="columns"
@@ -2150,7 +2150,7 @@ async function saveQuickStock() {
           />
         </div>
 
-        <div class="mt-5 flex items-center justify-between gap-3 pb-24 md:pb-0">
+        <div class="mt-5 flex items-center justify-between gap-3 pb-24 lg:pb-0">
           <UButton
             label="Anterior"
             icon="i-lucide-chevron-left"
@@ -2177,7 +2177,7 @@ async function saveQuickStock() {
         <!-- Floating Thumb Zone Actions for Mobile -->
         <div
           v-if="managementModule"
-          class="fixed bottom-0 inset-x-0 z-30 md:hidden p-3 bg-elevated/95 backdrop-blur-md border-t border-default/80 shadow-xl transition-transform pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          class="fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 p-3 border-t border-default/80 bg-elevated/95 shadow-xl backdrop-blur-md transition-transform pb-[max(0.75rem,env(safe-area-inset-bottom))] md:bottom-0 lg:hidden"
         >
           <div class="mx-auto flex max-w-lg items-center gap-2">
             <!-- Quick Search Focus Button -->
@@ -2228,10 +2228,10 @@ async function saveQuickStock() {
     v-model:open="modalOpen"
     :title="`${editingRecord ? 'Editar' : 'Nuevo'} ${managementModule?.singular ?? 'registro'}`"
     :description="section === 'productos' ? 'El SKU se genera de forma automática y no se puede modificar.' : managementModule?.description"
-    :ui="{ content: 'max-h-[92dvh] sm:max-h-[85vh] overflow-hidden flex flex-col sm:max-w-xl' }"
+    :ui="{ content: 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:w-full max-md:!max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-2xl max-md:rounded-b-none max-h-[92dvh] sm:max-h-[85vh] overflow-hidden flex flex-col sm:max-w-xl' }"
   >
     <template #body>
-      <form class="flex flex-col max-h-[calc(92dvh-8rem)] sm:max-h-[calc(85vh-8rem)]" @submit.prevent="saveRecord">
+      <form class="flex max-h-[calc(92dvh-5rem)] flex-col sm:max-h-[calc(85vh-8rem)]" @submit.prevent="saveRecord">
         <div class="flex-1 overflow-y-auto overscroll-contain px-1 py-1 space-y-4 pb-16 sm:pb-4">
           <ManagementSaleComposer
             v-if="section === 'ventas'"
@@ -2340,6 +2340,7 @@ async function saveQuickStock() {
                     ? formField.key === 'productoId' ? productOptions : formField.key === 'proveedorId' ? supplierOptions : formField.options ?? []
                     : undefined"
                   :type="formField.type === 'select' ? undefined : formField.type ?? 'text'"
+                  :inputmode="formField.type === 'number' ? (formField.format === 'currency' ? 'decimal' : 'numeric') : undefined"
                   :min="formField.type === 'number' ? 0 : undefined"
                   :step="formField.format === 'currency' ? '0.01' : formField.type === 'number' ? '1' : undefined"
                   :disabled="formField.readonly"
@@ -2352,14 +2353,14 @@ async function saveQuickStock() {
         </div>
 
         <div
-          class="sticky bottom-0 -mx-4 -mb-4 bg-elevated/95 backdrop-blur-md border-t border-default p-4 shadow-lg grid gap-2 z-10"
-          :class="section === 'ventas' ? 'grid-cols-3' : 'grid-cols-2'"
+          class="sticky bottom-0 -mx-4 -mb-4 z-10 grid gap-2 border-t border-default bg-elevated/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg backdrop-blur-md sm:p-4"
+          :class="section === 'ventas' ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2'"
         >
           <UButton
             label="Cancelar"
             color="neutral"
             variant="subtle"
-            class="min-h-11 touch-manipulation"
+            class="min-h-[52px] touch-manipulation"
             @click="closeAndCancelModal"
           />
           <UButton
@@ -2368,7 +2369,7 @@ async function saveQuickStock() {
             icon="i-lucide-minimize-2"
             color="neutral"
             variant="outline"
-            class="min-h-11 touch-manipulation"
+            class="min-h-[52px] touch-manipulation"
             @click="pauseCurrentSale()"
           />
           <UButton
@@ -2381,7 +2382,8 @@ async function saveQuickStock() {
               || hasUnpricedLines
               || hasStockIssues
             )"
-            class="min-h-11 touch-manipulation font-semibold"
+            class="min-h-[52px] touch-manipulation font-semibold"
+            :class="section === 'ventas' ? 'col-span-2 sm:col-span-1' : ''"
           />
         </div>
       </form>
@@ -2392,7 +2394,7 @@ async function saveQuickStock() {
     v-model:open="quickStockModalOpen"
     title="Ingreso rápido de stock"
     :description="quickStockRow ? `${recordValue(quickStockRow.nombre)} · ${recordValue(quickStockRow.sku) || 'Sin SKU'}` : ''"
-    :ui="{ content: 'max-h-[92dvh] overflow-y-auto overscroll-contain sm:max-w-md' }"
+    :ui="{ content: 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:w-full max-md:!max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-2xl max-md:rounded-b-none max-h-[92dvh] overflow-y-auto overscroll-contain sm:max-w-md' }"
   >
     <template #body>
       <div v-if="quickStockRow" class="space-y-4">
@@ -2412,7 +2414,7 @@ async function saveQuickStock() {
               {{ recordValue(quickStockRow.nombre) }}
             </p>
             <div class="mt-0.5 flex items-center gap-2 text-xs text-muted">
-              <span>Stock actual: <strong class="font-mono text-highlighted">{{ quickStockRow.stock ?? 0 }}</strong> un.</span>
+              <span>Stock actual: <strong class="font-mono tabular-nums text-highlighted">{{ quickStockRow.stock ?? 0 }}</strong> un.</span>
               <span>·</span>
               <span>{{ currency(Number(quickStockRow.precio ?? 0)) }}</span>
             </div>
@@ -2451,7 +2453,7 @@ async function saveQuickStock() {
                 min="1"
                 step="1"
                 inputmode="numeric"
-                class="w-full text-center font-bold font-mono text-lg min-h-11"
+                class="w-full min-h-11 text-center font-mono text-lg font-bold tabular-nums"
               />
               <UButton
                 icon="i-lucide-plus"
@@ -2471,8 +2473,9 @@ async function saveQuickStock() {
             type="number"
             step="0.01"
             min="0"
+            inputmode="decimal"
             placeholder="Dejar igual..."
-            class="w-full text-base sm:text-sm min-h-11"
+            class="w-full min-h-11 text-base tabular-nums sm:text-sm"
           />
         </UFormField>
 
@@ -2503,7 +2506,7 @@ async function saveQuickStock() {
     v-model:open="categoryModalOpen"
     title="Nueva categoría"
     description="La categoría se guardará y quedará seleccionada en el producto actual."
-    :ui="{ content: 'sm:max-w-md' }"
+    :ui="{ content: 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:w-full max-md:!max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-2xl max-md:rounded-b-none sm:max-w-md' }"
   >
     <template #body>
       <form class="space-y-4" @submit.prevent="createCategoryFromProductForm">
@@ -2540,7 +2543,7 @@ async function saveQuickStock() {
     v-model:open="priceAdjustmentModalOpen"
     title="Ajuste masivo de precios"
     description="El ajuste se aplicará a todos los productos activos de la categoría seleccionada."
-    :ui="{ content: 'sm:max-w-lg' }"
+    :ui="{ content: 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:w-full max-md:!max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-2xl max-md:rounded-b-none sm:max-w-lg' }"
   >
     <template #body>
       <form class="space-y-4" @submit.prevent="applyCategoryPriceAdjustment">
@@ -2569,7 +2572,8 @@ async function saveQuickStock() {
             step="0.01"
             :min="priceAdjustmentMode === 'percentage' ? -100 : -99999999.99"
             :max="priceAdjustmentMode === 'percentage' ? 10000 : 99999999.99"
-            class="w-full"
+            inputmode="decimal"
+            class="w-full text-base tabular-nums sm:text-sm"
           />
         </UFormField>
         <div class="grid grid-cols-2 gap-2">
@@ -2595,7 +2599,7 @@ async function saveQuickStock() {
   <UModal
     :open="focusedProductImage !== null"
     :title="focusedProductImage?.alt ?? 'Imagen del producto'"
-    :ui="{ content: 'max-h-[95dvh] sm:max-w-4xl' }"
+    :ui="{ content: 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:w-full max-md:!max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-2xl max-md:rounded-b-none max-h-[95dvh] sm:max-w-4xl' }"
     @update:open="(open) => { if (!open) focusedProductImage = null }"
   >
     <template #body>
@@ -2618,7 +2622,7 @@ async function saveQuickStock() {
       : section === 'compras'
         ? 'La compra se conservará en el historial y se intentará revertir su cantidad del stock. No podrá archivarse si deja el stock por debajo de cero.'
         : 'El registro no se borrará físicamente y podrá restaurarse después.'"
-    :ui="{ content: 'sm:max-w-lg' }"
+    :ui="{ content: 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:w-full max-md:!max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-2xl max-md:rounded-b-none sm:max-w-lg' }"
   >
     <template #body>
       <div class="grid grid-cols-2 gap-2">
@@ -2647,7 +2651,7 @@ async function saveQuickStock() {
     :description="saleToComplete
       ? `Venta #${saleToComplete.id} · ${recordValue(saleToComplete.cliente)} · ${currency(Number(saleToComplete.total ?? 0))}`
       : 'Confirma la finalización de esta venta.'"
-    :ui="{ content: 'sm:max-w-lg' }"
+    :ui="{ content: 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:w-full max-md:!max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-2xl max-md:rounded-b-none sm:max-w-lg' }"
   >
     <template #body>
       <div class="space-y-4">
@@ -2686,7 +2690,7 @@ async function saveQuickStock() {
     :description="reconcileTargetRow
       ? `Venta #${reconcileTargetRow.id} · ${recordValue(reconcileTargetRow.cliente)} · ${currency(Number(reconcileTargetRow.total ?? 0))}`
       : 'Verifica el estado del último comprobante emitido en ARCA.'"
-    :ui="{ content: 'sm:max-w-lg' }"
+    :ui="{ content: 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:w-full max-md:!max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-2xl max-md:rounded-b-none sm:max-w-lg' }"
   >
     <template #body>
       <div class="space-y-4">

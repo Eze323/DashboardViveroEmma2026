@@ -155,8 +155,20 @@ function currency(value: number): string {
             icon="i-lucide-search"
             placeholder="Escribe el nombre o SKU (mínimo 2 caracteres)"
             autocomplete="off"
-            class="w-full"
-          />
+            class="w-full text-base sm:text-sm"
+          >
+            <template v-if="searchInput" #trailing>
+              <UButton
+                icon="i-lucide-x"
+                color="neutral"
+                variant="ghost"
+                size="sm"
+                aria-label="Limpiar búsqueda"
+                class="touch-manipulation"
+                @click="searchInput = ''"
+              />
+            </template>
+          </UInput>
         </UFormField>
 
         <div v-if="isSearching" class="space-y-2" aria-busy="true">
@@ -168,14 +180,14 @@ function currency(value: number): string {
             v-for="product in searchResults"
             :key="product.id"
             type="button"
-            class="flex min-h-14 w-full items-center justify-between gap-4 border-b border-default px-4 py-3 text-left last:border-b-0 hover:bg-elevated/50 focus-visible:outline-2 focus-visible:outline-primary"
+            class="flex min-h-14 w-full items-center justify-between gap-3 border-b border-default px-3 py-3 text-left last:border-b-0 hover:bg-elevated/50 focus-visible:outline-2 focus-visible:outline-primary sm:gap-4 sm:px-4"
             @click="addProduct(product)"
           >
-            <span>
-              <span class="block font-medium text-highlighted">{{ product.nombre }}</span>
-              <span class="text-xs text-muted">{{ product.categoria }} · {{ product.sku }}</span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate font-medium text-highlighted">{{ product.nombre }}</span>
+              <span class="block truncate text-xs text-muted">{{ product.categoria }} · {{ product.sku }}</span>
             </span>
-            <span class="shrink-0 text-sm text-muted">Stock: {{ product.stock }}</span>
+            <span class="shrink-0 text-sm tabular-nums text-muted">Stock: {{ product.stock }}</span>
           </button>
         </div>
 
@@ -185,7 +197,7 @@ function currency(value: number): string {
               <h2 class="font-semibold text-highlighted">
                 Productos para reponer
               </h2>
-              <span class="text-sm text-muted">{{ lines.length }} seleccionados</span>
+              <span class="text-sm tabular-nums text-muted">{{ lines.length }} seleccionados</span>
             </div>
           </template>
 
@@ -203,7 +215,7 @@ function currency(value: number): string {
                   {{ line.nombre }}
                 </p>
                 <p class="text-xs text-muted">
-                  {{ line.categoria }} · Stock actual: {{ line.stock }}
+                  {{ line.categoria }} · Stock actual: <span class="tabular-nums">{{ line.stock }}</span>
                 </p>
               </div>
               <UFormField label="Cantidad entrante" required>
@@ -212,11 +224,12 @@ function currency(value: number): string {
                   type="number"
                   min="1"
                   step="1"
-                  class="w-full"
+                  inputmode="numeric"
+                  class="w-full text-base tabular-nums sm:text-sm"
                 />
               </UFormField>
               <UFormField label="Precio actual">
-                <UInput :model-value="currency(line.precioActual)" readonly class="w-full" />
+                <UInput :model-value="currency(line.precioActual)" readonly class="w-full text-base tabular-nums sm:text-sm" />
               </UFormField>
               <UFormField label="Nuevo precio (opcional)">
                 <UInput
@@ -224,7 +237,8 @@ function currency(value: number): string {
                   type="number"
                   min="0"
                   step="0.01"
-                  class="w-full"
+                  inputmode="decimal"
+                  class="w-full text-base tabular-nums sm:text-sm"
                 />
               </UFormField>
               <UButton
@@ -240,19 +254,19 @@ function currency(value: number): string {
           </div>
 
           <template #footer>
-            <div class="flex flex-col-reverse justify-end gap-2 sm:flex-row">
+            <div class="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] -mx-4 -mb-4 flex flex-col-reverse justify-end gap-2 border-t border-default bg-elevated/95 p-3 shadow-lg backdrop-blur-md md:static md:mx-0 md:mb-0 md:flex-row md:border-0 md:bg-transparent md:p-0 md:shadow-none">
               <UButton
                 label="Limpiar lista"
                 color="neutral"
                 variant="subtle"
-                class="min-h-11"
+                class="min-h-[52px]"
                 :disabled="!lines.length || isSaving"
                 @click="lines = []"
               />
               <UButton
                 label="Confirmar Reposición"
                 icon="i-lucide-package-check"
-                class="min-h-11"
+                class="min-h-[52px]"
                 :loading="isSaving"
                 :disabled="!lines.length"
                 @click="confirmReplenishment"

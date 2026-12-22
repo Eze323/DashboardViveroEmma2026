@@ -29,6 +29,12 @@ const productRequest = ref(0)
 const customerModalOpen = ref(false)
 const customerForm = reactive<SaleDraftCustomer>({ nombre: '', email: '', telefono: '', taxId: '', ivaCondition: '', fiscalAddress: '' })
 const ivaConditionOptions = ['Consumidor Final', 'Responsable Inscripto', 'Monotributista', 'IVA Exento', 'IVA No Alcanzado', 'Monotributo Social']
+const paymentMethods = [
+  { label: 'Efectivo', value: 'cash', icon: 'i-lucide-banknote' },
+  { label: 'Transferencia', value: 'transfer', icon: 'i-lucide-arrow-left-right' },
+  { label: 'Tarjeta', value: 'card', icon: 'i-lucide-credit-card' },
+  { label: 'Otro', value: 'other', icon: 'i-lucide-ellipsis' }
+] satisfies Array<{ label: string, value: SaleDraft['paymentMethod'], icon: string }>
 const customerOptions = computed(() => [
   ...props.customers,
   ...(draft.value.newCustomer
@@ -120,6 +126,12 @@ function removeLine(lineId: string) {
   store.removeLine(lineId)
 }
 
+function clearProductSearch(): void {
+  searchInput.value = ''
+  search.value = ''
+  store.searchResults = []
+}
+
 function addQuantity(line: SaleDraftLine) {
   const product = productFor(line)
   if (product && store.availableStock(product.id) > 0) {
@@ -138,7 +150,7 @@ function addQuantity(line: SaleDraftLine) {
           <USelect
             :model-value="draft.customerId"
             :items="customerOptions"
-            class="w-full"
+            class="w-full text-base sm:text-sm"
             @update:model-value="selectCustomer"
           />
           <UButton
@@ -156,39 +168,31 @@ function addQuantity(line: SaleDraftLine) {
         </p>
       </UFormField>
       <UFormField label="Fecha de venta" required>
-        <UInput v-model="draft.date" type="date" class="w-full" />
+        <UInput v-model="draft.date" type="date" class="w-full text-base sm:text-sm" />
       </UFormField>
       <UFormField label="Vendedor" required>
         <UInput
           v-model="draft.seller"
           maxlength="255"
           :disabled="!props.isEditing"
-          class="w-full"
+          class="w-full text-base sm:text-sm"
         />
       </UFormField>
       <UFormField label="Estado">
         <USelect
           :model-value="draft.status"
           :items="['Completada', 'Pendiente']"
-          class="w-full"
+          class="w-full text-base sm:text-sm"
           @update:model-value="selectSaleStatus"
-        />
-      </UFormField>
-      <UFormField label="Medio de pago" required>
-        <USelect
-          v-model="draft.paymentMethod"
-          :items="[
-            { label: 'Efectivo', value: 'cash' },
-            { label: 'Transferencia', value: 'transfer' },
-            { label: 'Tarjeta', value: 'card' },
-            { label: 'Otro', value: 'other' }
-          ]"
-          class="w-full"
         />
       </UFormField>
     </section>
 
-    <UModal v-model:open="customerModalOpen" title="Agregar cliente a la venta">
+    <UModal
+      v-model:open="customerModalOpen"
+      title="Agregar cliente a la venta"
+      :ui="{ content: 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:w-full max-md:!max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-t-2xl max-md:rounded-b-none max-h-[92dvh] overflow-y-auto sm:max-w-lg' }"
+    >
       <template #body>
         <div class="space-y-4">
           <UFormField
@@ -200,7 +204,7 @@ function addQuantity(line: SaleDraftLine) {
               maxlength="255"
               required
               autofocus
-              class="w-full"
+              class="w-full text-base sm:text-sm"
             />
           </UFormField>
           <UFormField label="Correo electrónico">
@@ -208,21 +212,24 @@ function addQuantity(line: SaleDraftLine) {
               v-model="customerForm.email"
               type="email"
               maxlength="255"
-              class="w-full"
+              class="w-full text-base sm:text-sm"
             />
           </UFormField>
           <UFormField label="Teléfono">
             <UInput
               v-model="customerForm.telefono"
+              type="tel"
+              inputmode="tel"
               maxlength="20"
-              class="w-full"
+              class="w-full text-base sm:text-sm"
             />
           </UFormField>
           <UFormField label="CUIT / DNI">
             <UInput
               v-model="customerForm.taxId"
+              inputmode="numeric"
               maxlength="20"
-              class="w-full"
+              class="w-full text-base sm:text-sm"
             />
           </UFormField>
           <UFormField label="Condición frente al IVA">
@@ -230,14 +237,14 @@ function addQuantity(line: SaleDraftLine) {
               v-model="customerForm.ivaCondition"
               :items="ivaConditionOptions"
               placeholder="Selecciona una condición"
-              class="w-full"
+              class="w-full text-base sm:text-sm"
             />
           </UFormField>
           <UFormField label="Domicilio fiscal">
             <UInput
               v-model="customerForm.fiscalAddress"
               maxlength="500"
-              class="w-full"
+              class="w-full text-base sm:text-sm"
             />
           </UFormField>
           <p class="text-sm text-muted">
@@ -262,28 +269,6 @@ function addQuantity(line: SaleDraftLine) {
       </template>
     </UModal>
 
-    <div v-if="!props.isEditing && props.canIssueInvoice" class="space-y-2">
-      <UCheckbox
-        v-model="draft.requestInvoice"
-        label="Emitir factura AFIP al confirmar"
-        :disabled="draft.status !== 'Completada'"
-      />
-      <p v-if="draft.status === 'Pendiente'" class="text-xs text-muted">
-        Completa la venta para habilitar la emisión de la factura.
-      </p>
-    </div>
-    <UAlert
-      :color="draft.requestInvoice ? 'success' : 'neutral'"
-      variant="subtle"
-      icon="i-lucide-receipt-text"
-      :title="draft.requestInvoice ? 'Factura electrónica' : 'Solo venta · comprobante interno'"
-      :description="draft.requestInvoice
-        ? 'La venta se guardará y luego se solicitará el CAE a AFIP. Si no responde, podrás emitirla desde el historial.'
-        : props.canIssueInvoice
-          ? 'No se solicitará factura a AFIP. Puedes emitirla después desde el historial de ventas.'
-          : 'La factura electrónica solo puede solicitarla un administrador o encargado.'"
-    />
-
     <section class="space-y-3">
       <div>
         <h3 class="font-semibold text-highlighted">
@@ -299,8 +284,20 @@ function addQuantity(line: SaleDraftLine) {
         icon="i-lucide-search"
         placeholder="Buscar planta o SKU..."
         aria-label="Buscar productos para la venta"
-        class="w-full"
-      />
+        class="w-full text-base sm:text-sm"
+      >
+        <template v-if="searchInput" #trailing>
+          <UButton
+            icon="i-lucide-x"
+            color="neutral"
+            variant="ghost"
+            size="sm"
+            aria-label="Limpiar búsqueda de productos"
+            class="touch-manipulation"
+            @click="clearProductSearch"
+          />
+        </template>
+      </UInput>
 
       <UAlert
         v-if="searchErrorMessage"
@@ -376,12 +373,12 @@ function addQuantity(line: SaleDraftLine) {
             <p class="truncate text-sm font-semibold text-highlighted">
               {{ product.nombre }}
             </p>
-            <p class="text-xs text-muted">
+            <p class="text-xs text-muted tabular-nums">
               {{ product.sku }} · {{ product.stock }} disponibles
             </p>
           </div>
           <div class="shrink-0 text-right">
-            <p class="text-sm font-semibold text-highlighted">
+            <p class="text-sm font-semibold text-highlighted tabular-nums">
               {{ currency(product.precio) }}
             </p>
             <span :class="['text-xs', product.stock > 0 ? 'text-primary' : 'text-muted']">
@@ -439,7 +436,7 @@ function addQuantity(line: SaleDraftLine) {
             <p class="truncate text-sm font-semibold text-highlighted">
               {{ productFor(line)?.nombre ?? `Producto ${line.productId}` }}
             </p>
-            <p class="text-xs text-muted">
+            <p class="text-xs text-muted tabular-nums">
               SKU {{ productFor(line)?.sku || '—' }} · {{ productFor(line)?.stock ?? 0 }} en stock
             </p>
           </div>
@@ -459,7 +456,7 @@ function addQuantity(line: SaleDraftLine) {
               :model-value="line.size"
               :items="store.variantsFor(line.productId).map(variant => ({ label: `${variant.size} · ${currency(variant.price)}`, value: variant.size }))"
               placeholder="Selecciona un tamaño"
-              class="w-full"
+              class="w-full text-base sm:text-sm"
               @update:model-value="store.setLineSize(line.id, String($event))"
             />
           </UFormField>
@@ -474,7 +471,7 @@ function addQuantity(line: SaleDraftLine) {
                 :disabled="line.quantity <= 1"
                 @click="store.setQuantity(line.id, line.quantity - 1)"
               />
-              <span class="min-w-8 text-center text-sm font-semibold">{{ line.quantity }}</span>
+              <span class="min-w-8 text-center text-sm font-semibold tabular-nums">{{ line.quantity }}</span>
               <UButton
                 icon="i-lucide-plus"
                 color="neutral"
@@ -489,10 +486,10 @@ function addQuantity(line: SaleDraftLine) {
         </div>
 
         <div class="flex items-center justify-between border-t border-default pt-2 text-sm">
-          <span class="text-muted">
+          <span class="text-muted tabular-nums">
             {{ currency(store.priceFor(line.productId, line.size)) }} c/u
           </span>
-          <span class="font-semibold text-highlighted">
+          <span class="font-semibold text-highlighted tabular-nums">
             {{ currency(lineSubtotal(line)) }}
           </span>
         </div>
@@ -515,17 +512,64 @@ function addQuantity(line: SaleDraftLine) {
       />
     </section>
 
-    <section class="rounded-xl border border-primary/20 bg-primary/5 p-4">
-      <div class="flex items-center justify-between text-sm">
-        <span class="text-muted">Artículos</span>
-        <span class="font-medium text-highlighted">{{ store.itemCount }}</span>
+    <section class="sticky bottom-0 z-20 -mx-3 space-y-3 rounded-t-2xl border border-primary/30 bg-default/95 p-3 shadow-xl backdrop-blur-md md:static md:mx-0 md:rounded-xl md:border-primary/20 md:bg-primary/5 md:p-4 md:shadow-none">
+      <div class="space-y-2">
+        <h3 class="text-sm font-semibold text-highlighted">
+          Medio de pago
+        </h3>
+        <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <button
+            v-for="method in paymentMethods"
+            :key="method.value"
+            type="button"
+            :aria-pressed="draft.paymentMethod === method.value"
+            :class="[
+              'flex min-h-[52px] items-center justify-center gap-2 rounded-xl border px-2 text-sm font-medium touch-manipulation',
+              draft.paymentMethod === method.value
+                ? 'border-primary bg-primary/10 text-primary'
+                : 'border-default bg-default text-muted'
+            ]"
+            @click="draft.paymentMethod = method.value"
+          >
+            <UIcon :name="method.icon" class="size-4 shrink-0" />
+            <span>{{ method.label }}</span>
+          </button>
+        </div>
       </div>
-      <div class="mt-2 flex items-center justify-between border-t border-primary/15 pt-3">
-        <span class="font-semibold text-highlighted">Total de la venta</span>
-        <span class="text-xl font-bold text-primary">{{ currency(store.subtotal) }}</span>
+
+      <div v-if="!props.isEditing && props.canIssueInvoice" class="border-t border-default pt-2">
+        <UCheckbox
+          v-model="draft.requestInvoice"
+          label="Emitir factura ARCA al cobrar"
+          class="min-h-11"
+          :disabled="draft.status !== 'Completada'"
+        />
+        <p v-if="draft.status === 'Pendiente'" class="text-xs text-muted">
+          Completa la venta para habilitar la emisión de la factura.
+        </p>
+        <p v-else class="text-xs text-muted">
+          {{ draft.requestInvoice ? 'Se solicitará el CAE a ARCA al guardar.' : 'Sin factura electrónica; podrás emitirla desde el historial.' }}
+        </p>
       </div>
-      <p class="mt-2 text-xs text-muted">
-        El precio final se calcula y confirma nuevamente en el servidor al guardar.
+      <div v-else-if="!props.canIssueInvoice" class="border-t border-default pt-2 text-xs text-muted">
+        Solo administradores y encargados pueden solicitar factura electrónica.
+      </div>
+
+      <div class="flex items-center justify-between gap-3 border-t border-primary/20 pt-3">
+        <div>
+          <p class="text-xs text-muted">
+            {{ store.itemCount }} {{ store.itemCount === 1 ? 'artículo' : 'artículos' }}
+          </p>
+          <p class="font-semibold text-highlighted">
+            Total de la venta
+          </p>
+        </div>
+        <span class="text-2xl font-bold tabular-nums text-primary">
+          {{ currency(store.subtotal) }}
+        </span>
+      </div>
+      <p class="text-xs text-muted">
+        El precio final se confirma nuevamente en el servidor al guardar.
       </p>
     </section>
   </div>

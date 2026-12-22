@@ -23,3 +23,9 @@ netlifty-drawer,
 iframe[src*="netlify"] {
   display: none !important;
 }
+
+@media (max-width: 767px) {
+  [data-slot="root"][id^="dashboard-panel-"] > [data-slot="body"] {
+    padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  }
+}

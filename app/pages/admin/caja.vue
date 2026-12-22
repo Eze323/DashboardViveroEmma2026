@@ -117,8 +117,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <main class="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6">
-    <div class="flex flex-wrap items-start justify-between gap-4">
+  <main class="mx-auto w-full max-w-6xl space-y-5 px-4 py-5 sm:space-y-6 sm:px-6 sm:py-6">
+    <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
       <div>
         <h1 class="text-2xl font-bold text-highlighted">
           Cierre de caja
@@ -127,12 +127,13 @@ onMounted(() => {
           Totales de ventas completadas, facturación ARCA y arqueo de efectivo.
         </p>
       </div>
-      <div class="flex flex-wrap gap-2">
+      <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
         <UButton
           label="Exportar CSV"
           icon="i-lucide-download"
           color="neutral"
           variant="subtle"
+          class="w-full sm:w-auto"
           :disabled="!summary"
           @click="exportSummary"
         />
@@ -141,6 +142,7 @@ onMounted(() => {
           icon="i-lucide-printer"
           color="neutral"
           variant="subtle"
+          class="w-full sm:w-auto"
           :disabled="!summary"
           @click="printSummary"
         />
@@ -161,7 +163,7 @@ onMounted(() => {
         <UButton
           label="Consultar"
           icon="i-lucide-search"
-          class="min-h-11 self-end"
+          class="min-h-11 w-full self-end sm:w-auto"
           :loading="loading"
           @click="loadSummary"
         />
@@ -183,7 +185,7 @@ onMounted(() => {
             <p class="text-sm text-muted">
               Ventas completadas
             </p>
-            <p class="mt-2 text-2xl font-bold text-highlighted">
+            <p class="mt-2 break-words text-xl font-bold text-highlighted sm:text-2xl">
               {{ summary.totals.saleCount }}
             </p>
           </UCard>
@@ -191,7 +193,7 @@ onMounted(() => {
             <p class="text-sm text-muted">
               Total vendido
             </p>
-            <p class="mt-2 text-2xl font-bold text-highlighted">
+            <p class="mt-2 break-words text-xl font-bold text-highlighted sm:text-2xl">
               {{ currency(summary.totals.total) }}
             </p>
           </UCard>
@@ -199,7 +201,7 @@ onMounted(() => {
             <p class="text-sm text-muted">
               Facturado en ARCA
             </p>
-            <p class="mt-2 text-2xl font-bold text-highlighted">
+            <p class="mt-2 break-words text-xl font-bold text-highlighted sm:text-2xl">
               {{ currency(summary.totals.issuedTotal) }}
             </p>
           </UCard>
@@ -207,7 +209,7 @@ onMounted(() => {
             <p class="text-sm text-muted">
               No facturado en ARCA
             </p>
-            <p class="mt-2 text-2xl font-bold text-highlighted">
+            <p class="mt-2 break-words text-xl font-bold text-highlighted sm:text-2xl">
               {{ currency(summary.totals.notInvoicedTotal) }}
             </p>
           </UCard>
@@ -220,7 +222,7 @@ onMounted(() => {
           :description="`${summary.totals.invoiceErrorCount} con error · ${summary.totals.invoiceUncertainCount} inciertos (conciliar antes de reintentar).`"
         />
 
-        <section class="grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(18rem,0.6fr)]">
+        <section class="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(18rem,0.6fr)] sm:gap-5">
           <UCard>
             <template #header>
               <h2 class="font-semibold text-highlighted">
@@ -231,19 +233,19 @@ onMounted(() => {
               <div
                 v-for="item in summary.byPaymentMethod"
                 :key="item.paymentMethod"
-                class="space-y-2 rounded-xl border border-default p-4"
+                class="space-y-2 rounded-xl border border-default p-3 sm:p-4"
               >
                 <div class="flex items-center justify-between gap-3">
                   <span class="font-semibold text-highlighted">{{ methodLabels[item.paymentMethod] }}</span>
                   <span class="text-sm text-muted">{{ item.count }} ventas</span>
                 </div>
-                <p class="text-xl font-bold text-primary">
+                <p class="break-words text-xl font-bold text-primary">
                   {{ currency(item.total) }}
                 </p>
                 <div class="grid grid-cols-2 gap-2 text-xs text-muted">
-                  <span>ARCA: {{ currency(item.issuedTotal) }}</span>
-                  <span>No facturado: {{ currency(item.notInvoicedTotal) }}</span>
-                  <span v-if="item.errorTotal">Con error: {{ currency(item.errorTotal) }}</span>
+                  <span class="min-w-0 break-words">ARCA: {{ currency(item.issuedTotal) }}</span>
+                  <span class="min-w-0 break-words">No facturado: {{ currency(item.notInvoicedTotal) }}</span>
+                  <span v-if="item.errorTotal" class="min-w-0 break-words">Con error: {{ currency(item.errorTotal) }}</span>
                 </div>
               </div>
               <p v-if="!summary.byPaymentMethod.length" class="py-6 text-center text-sm text-muted">
@@ -307,9 +309,9 @@ onMounted(() => {
               </h2>
             </template>
             <div class="space-y-4">
-              <div class="flex justify-between gap-3 text-sm">
-                <span class="text-muted">Efectivo esperado</span>
-                <span class="font-semibold text-highlighted">{{ currency(expectedCash) }}</span>
+              <div class="flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm">
+                <span class="min-w-0 text-muted">Efectivo esperado</span>
+                <span class="break-words font-semibold text-highlighted">{{ currency(expectedCash) }}</span>
               </div>
               <UFormField label="Efectivo contado">
                 <UInput
@@ -320,15 +322,19 @@ onMounted(() => {
                   class="w-full"
                 />
               </UFormField>
-              <div v-if="cashDifference !== null" class="flex justify-between gap-3 border-t border-default pt-4">
-                <span class="text-sm text-muted">Diferencia / desvío</span>
-                <span :class="['font-bold', cashDifference === 0 ? 'text-success' : cashDifference > 0 ? 'text-primary' : 'text-error']">
+              <div v-if="cashDifference !== null" class="flex flex-wrap justify-between gap-x-3 gap-y-1 border-t border-default pt-4">
+                <span class="min-w-0 text-sm text-muted">Diferencia / desvío</span>
+                <span :class="['break-words font-bold', cashDifference === 0 ? 'text-success' : cashDifference > 0 ? 'text-primary' : 'text-error']">
                   {{ currency(cashDifference) }}
                 </span>
               </div>
               <div class="space-y-1 border-t border-default pt-4 text-sm text-muted">
-                <p>Anulaciones: {{ summary.totals.cancelledCount }} · {{ currency(summary.totals.cancelledTotal) }}</p>
-                <p>Devoluciones: {{ summary.totals.refundCount }} · {{ currency(summary.totals.refundTotal) }}</p>
+                <p class="break-words">
+                  Anulaciones: {{ summary.totals.cancelledCount }} · {{ currency(summary.totals.cancelledTotal) }}
+                </p>
+                <p class="break-words">
+                  Devoluciones: {{ summary.totals.refundCount }} · {{ currency(summary.totals.refundTotal) }}
+                </p>
               </div>
             </div>
           </UCard>
